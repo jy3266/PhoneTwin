@@ -10,9 +10,12 @@
 #include "PhoneTwinCore.h"
 #include "LidarPointCloudShared.h"
 #include "PhoneTwinCloud.h"
+#include "PhoneTwinExhibition.h"
 #include "PhoneTwinScanActor.generated.h"
 
 class ULidarPointCloudComponent;
+class UProceduralMeshComponent;
+class UPointLightComponent;
 class ULidarPointCloud;
 class UPhoneTwinCalmWave;
 class UPhoneTwinFileWave;
@@ -25,6 +28,8 @@ class FSocket;
 class SWidget;
 class IWebSocket;
 struct FPhoneTwinLoaded;
+struct FPhoneTwinExhBuild;
+bool PhoneTwinIsRoomShell(const FString& Name, const FString& Label);
 
 UENUM(BlueprintType)
 enum class EPhoneTwinSource : uint8
@@ -48,6 +53,14 @@ enum class EPhoneTwinView : uint8
 	Overview UMETA(DisplayName = "전체 보기 (멀리서)"),
 	Tracker UMETA(DisplayName = "장치 시점"),
 	Player UMETA(DisplayName = "레벨 캐릭터")
+};
+
+/** How the UWB tag reaches Unreal: straight from the gateway, or through TouchDesigner (which shows the values and passes them on). */
+UENUM(BlueprintType)
+enum class EPhoneTwinUwbRoute : uint8
+{
+	Direct UMETA(DisplayName = "OSC direct (gateway -> Unreal, UwbOscPort)"),
+	TouchDesigner UMETA(DisplayName = "Via TouchDesigner (gateway -> TD -> Unreal, TdInPort)")
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FPhoneTwinProximity, float, DistanceCm, float, Intensity01, int32, ObjectId, const FString&, ObjectName);
@@ -206,6 +219,22 @@ public:
 	 *  Turn this on if the tag moves mirrored (left and right swapped) after marking. */
 	UPROPERTY(EditAnywhere, Category = "Phone Twin|Input", meta = (EditCondition = "bUwbOscInput"))
 	bool bUwbMirror = false;
+
+	/** Direct: Unreal listens for the gateway on UwbOscPort. Via TouchDesigner: TouchDesigner listens there (uwb_in), shows the
+	 *  values and passes /tag/* on to Unreal's TdInPort; Unreal then does not open UwbOscPort. */
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Input")
+	EPhoneTwinUwbRoute UwbRoute = EPhoneTwinUwbRoute::TouchDesigner;
+
+	/** OSC from TouchDesigner (its /td/* output, shown in the exhibition overlay, and in the TD route the tag's /tag/*). */
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Input")
+	bool bListenTouchDesigner = true;
+
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Input", meta = (EditCondition = "bListenTouchDesigner"))
+	int32 TdInPort = 7001;
+
+	/** While the UWB tag is the input but sends nothing, the phone's position moves the visitor instead (same packets as always). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Input")
+	bool bUwbPhoneFallback = true;
 
 	/** A tag without /tag/heading (Apeficiation) faces where it walks: the heading follows each move of at least this many cm. */
 	UPROPERTY(EditAnywhere, Category = "Phone Twin|Input", meta = (EditCondition = "bUwbOscInput", ClampMin = "1"))
@@ -392,6 +421,75 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|View", meta = (DisplayName = "Point Cloud Only (hide level)"))
 	bool bHideLevelGeometry = true;
 
+	// ---------------------------------------------------------------- exhibition (전시 모드)
+	/** Exhibition: a dark room with floating dust, the visitor drawn as a light that lights what is around it. The scan is not
+	 *  shown as points: every collision shape becomes a solid object (with its own collision of that shape) covered in dust.
+	 *  The hand coming close zooms the camera onto the object and sweeps the dust off; it settles back once the visitor moves on.
+	 *  Thin lines with the distance in numbers join the visitor to the objects. After the visit: seconds spent, what was touched
+	 *  and uncovered. Key P, console PhoneTwin.Exhibition, start screen, -PhoneTwinExhibition. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
+	bool bExhibitionMode = false;
+
+	/** The camera moves in on an object when the hand is this close to it (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "5"))
+	float ExhZoomDistance = 45.f;
+
+	/** Dust is swept off around the hand: this radius (cm) when the hand arrives, growing to ExhRevealRadius while it stays. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "2"))
+	float ExhRevealStart = 14.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "2"))
+	float ExhRevealRadius = 34.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.1"))
+	float ExhRevealGrowSeconds = 2.5f;
+
+	/** After the hand has left an object the dust waits this long, then settles back over ExhRefillSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhRefillDelay = 1.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.5"))
+	float ExhRefillSeconds = 7.f;
+
+	/** Lines with the distance are drawn to objects closer than this (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "20"))
+	float ExhLineRange = 320.f;
+
+	/** The visit ends (review) when the visitor has been lost this long, or at once when the phone stops its walking test. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.5"))
+	float ExhEndSeconds = 3.f;
+
+	/** The visitor's light (candela) and how far it reaches (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhLightIntensity = 5.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "50"))
+	float ExhLightRadius = 340.f;
+
+	/** Dust motes floating in the air, and clinging to the objects (blown off by the hand). */
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "200000"))
+	int32 ExhAirDust = 28000;
+
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "200000"))
+	int32 ExhSurfaceDust = 24000;
+
+	/** Brightness of the air dust far from the light, and near it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhDustBrightness = .05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhDustLitGain = 1.2f;
+
+	/** Smoothing steps of the object shapes (0 = the voxel steps stay visible). */
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "8"))
+	int32 ExhSmoothSteps = 3;
+
+	/** Review camera: degrees per second around the room. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
+	float ExhOrbitDegPerSec = 4.f;
+
+	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhibition(bool bOn);
+
 	// ---------------------------------------------------------------- live readouts
 	UPROPERTY(BlueprintReadOnly, Category = "Phone Twin|State") bool bTracking = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Phone Twin|State") float DistanceCm = -1.f;
@@ -446,6 +544,17 @@ protected:
 	UPROPERTY() TArray<TObjectPtr<USoundBase>> UserSounds;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> LookMID;   // GPU look (bShaderLook)
 	UPROPERTY() TObjectPtr<UTexture2D> TrailTex;                // the trail memory for LookMID
+	// exhibition: one mesh per object (section 0 drawn, section 1 its collision), the floor, the dust, the visitor's light
+	UPROPERTY(VisibleAnywhere, Category = "Phone Twin") TObjectPtr<USceneComponent> ExhRoot;
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ExhMeshes;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhFloor;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhDust;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhHalo;
+	UPROPERTY() TObjectPtr<UPointLightComponent> ExhLight;
+	UPROPERTY() TObjectPtr<UPointLightComponent> ExhFill;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhSurfaceMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhFloorMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhDustMID;
 
 private:
 	struct FObjectUE
@@ -515,6 +624,9 @@ private:
 	void HandleUwbOsc(const PhoneTwin::FOscIn& M, const FString& From);
 
 	FSocket* Socket = nullptr;
+	/** Everything Unreal sends (PTH1, OSC) goes out of its own socket: on Windows a datagram to a closed port (TouchDesigner
+	 *  not running) comes back as a failed receive on the sending socket, and those used to hold up the phone's packets. */
+	FSocket* OutSocket = nullptr;
 	FSocket* UwbSocket = nullptr;
 	double OscSlowTime = -1e9;   // last /phonetwin/look · marks · shape (sent once a second)
 	bool bEspFromOsc = false; double UwbHeadingTime = -1e9, UwbResidual = -1, UwbQualityTime = -1e9; int32 UwbAnchors = 0;
@@ -563,4 +675,54 @@ private:
 	FString RelayStatus, RelayPeers;
 	double RelayRetry = 0, RelayPing = 0;
 	TArray<double> RelayRtt;
+
+	// ---- input: TouchDesigner (port TdInPort) and the phone standing in for a silent UWB tag
+	FSocket* TdSocket = nullptr;
+	void ReceiveTdOsc();
+	void HandleTdOsc(const PhoneTwin::FOscIn& M, const FString& From);
+	struct FTdValue { TArray<double> Num; TArray<FString> Str; double Time = -1e9; };
+	TMap<FString, FTdValue> TdValues;
+	double TdLastTime = -1e9, TdTagTime = -1e9, TdRateTimer = 0; int64 TdPackets = 0; int32 TdRateCount = 0, TdTagCount = 0; float TdRate = 0, TdTagRate = 0;
+	FString TdFrom, TdUwbPeer;
+	bool bPhoneStandIn = false;   // UWB chosen but silent: the phone moves the visitor
+	EPhoneTwinSource ActiveSource() const { return bPhoneStandIn ? EPhoneTwinSource::Phone : Source; }
+	FString InputText() const;
+	const FTdValue* Td(const TCHAR* Address, double MaxAge = 2.0) const;
+
+	// ---- exhibition (PhoneTwinExhibitionActor.cpp)
+	struct FExhObj
+	{
+		int32 Obj = -1;                 // index in Objects
+		TArray<FVector> Pos; TArray<FVector2D> UV;
+		PhoneTwin::FRevealField Dust;
+		FBox Box = FBox(ForceInit);
+		double NearSince = -1, LastNear = -1e9, NearSec = 0, ContactSec = 0;
+		bool bDirty = false, bShell = false;   // bShell: a wall / floor drawn in the editor (collision only, not drawn)
+	};
+	TArray<FExhObj> ExhObjs;
+	enum class EExhPhase : uint8 { Waiting, Visiting, Review };
+	EExhPhase ExhPhase = EExhPhase::Waiting;
+	uint32 ExhGen = 0; bool bExhBuilding = false; FString ExhStatus;
+	double ExhVisitStart = 0, ExhVisitEnd = 0, ExhLostSince = -1, ExhSeenSince = -1, ExhPathTimer = 0, ExhUploadTimer = 0, ExhFocusSeen = 0;
+	int32 ExhFocus = -1;
+	FVector ExhLightPos = FVector::ZeroVector; bool bExhLightInit = false;
+	float ExhFade = 0, ExhReview = 0, ExhSweep = 0, ExhZoom = 0;
+	TArray<FVector> ExhPath;
+	FVector ExhCamPos = FVector::ZeroVector, ExhCamAim = FVector::ZeroVector; bool bExhCamInit = false; float ExhFov = 55.f;
+	PhoneTwin::FExhOverlayFrame ExhFrame;
+	TSharedPtr<SWidget> ExhOverlay;
+	bool bExhHud = false;
+	FString ExhSavedFile;
+	void BuildExhibition();
+	void ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwinExhBuild> Built);
+	void ClearExhibitionScene();
+	void TickExhibition(float DeltaSeconds);
+	void ExhUpdateDust(float DeltaSeconds);
+	void ExhUpdateCamera(float DeltaSeconds);
+	void ExhUpdateOverlay();
+	void ExhStartVisit();
+	void ExhEndVisit();
+	void ExhShowReview(bool bShow);
+	void ExhSaveVisit();
+	void ExhApplyPostProcess();
 };

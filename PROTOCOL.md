@@ -19,7 +19,9 @@ GitHub는 신호 통신에 쓰지 않습니다. 실시간 신호는 전부 LAN U
 | 받는 쪽 | 포트 | 받는 패킷 |
 |---|---|---|
 | 언리얼 PC | 7777 | `PTP1`(휴대폰 위치), `PTE1`(ESP32 위치) |
-| 언리얼 PC | 8000 | OSC `/tag/position` 등 (라즈베리파이 UWB 게이트웨이, 아래 1-1) |
+| 언리얼 PC | 8000 | OSC `/tag/position` 등 (라즈베리파이 UWB 게이트웨이, 아래 1-1) — **"OSC 직접" 경로일 때만** |
+| TouchDesigner (같은 PC) | 8000 | 같은 UWB OSC — **"TouchDesigner 경유" 경로(기본)일 때**. TD가 값을 보여 주고 언리얼 7001로 넘김 (4장) |
+| 언리얼 PC | 7001 | TouchDesigner의 OSC 출력 (`/td/*`, 경유 경로에서는 `/tag/*`도) |
 | ESP32 / 라즈베리파이 | 4210 | `PTH1`(햅틱) → `PTA1` 응답 |
 | 휴대폰 앱 | 4211 | `PTH1`(언리얼이 계산한 햅틱) |
 
@@ -37,6 +39,11 @@ GitHub는 신호 통신에 쓰지 않습니다. 실시간 신호는 전부 LAN U
 
 언리얼은 이것을 입력 [2](UWB 태그)로 받아 `PTE1`과 같은 방식(R → 언리얼 `(x, −y, z)×100`, ESP32 Frame 보정)으로 씁니다. 진동 `PTH1`은 OSC를 보낸 주소의 4210번으로 가고, 파이는 `PTA1,seq,0`으로 답한 뒤 앵커 USB에 `H,<0-255>,<닿음 0|1>\n`을 씁니다. 앵커는 그 값을 UWB 응답(POLL_ACK, 20바이트 중 [18] 세기 · [19] 닿음)에 실어 태그 모터로 보냅니다. 0.5초 넘게 새 값이 없으면 0.
 앵커 줄(USB → 파이): `R,<sweep>,<anchor 1-4>,<거리 m>,<수신 세기 dBm>`.
+
+**받는 길 두 가지 (2026-12-19, 언리얼 시작 화면 "UWB를 받는 길" · Details `UwbRoute`)**
+- **TouchDesigner 경유 (기본)**: 게이트웨이 → TouchDesigner `uwb_in`(포트 `Uwbport` 8000, 켜기 `Uwbin`) → 받은 메시지를 **그대로**(같은 주소·cm 단위, `Uwbsmooth` > 0이면 부드럽게) `osc_out`으로 → 언리얼 `TdInPort` 7001. 언리얼은 8000을 열지 않고, 7001로 온 `/tag/*`를 직접 경로와 똑같이 씁니다(A·B 표시, 방향). 진동 `PTH1`은 TD가 알려 준 게이트웨이 IP(`/td/uwbpeer`)의 4210으로. 지연은 TD 한 프레임(60 fps면 약 16 ms)만큼 늘어납니다.
+- **OSC 직접**: 게이트웨이 → 언리얼 8000 (위 그대로). TD의 `Uwbin`은 끕니다 — 두 프로그램이 8000을 함께 열면 어느 쪽이 받을지 정해지지 않습니다(언리얼 HUD가 경고).
+- **휴대폰 대체**: 입력이 UWB 태그인데 신호가 없으면(게이트웨이 꺼짐, TD 닫힘 …) 휴대폰 `PTP1` 위치가 관객을 움직입니다(`bUwbPhoneFallback`, 시작 화면 체크, 기본 켬). 태그 신호가 돌아오면 바로 태그로. 진동은 그동안 휴대폰으로도 갑니다. 전송 방식(PTP1·OSC·릴레이)은 바뀌지 않습니다.
 
 ### PTP1 — 휴대폰 → 언리얼 (위치·방향)
 ```
@@ -183,12 +190,17 @@ wss://<앱 주소>/ws?room=<방 이름>&role=<phone|esp32|unreal|viewer>&key=<RE
 | `/phonetwin/marks` | `ax ay bx by`(f, 방 좌표 R m) `source`(i, 0 없음 · 1 스캔 meta · 2 휴대폰 PTM1) — 바닥 표시 A·B, 1초마다 |
 | `/phonetwin/shape` | `index`(i) `x0 y0 x1 y1`(f, R m) `real`(i, 1 = 콜리전 실제 형태) — 사물의 바닥 외곽 사각형, 1초마다 사물마다 |
 
+| `/phonetwin/exhibition` | `phase`(i, 0 관객 기다림 · 1 체험 중 · 2 지난 체험) `seconds`(f, 머문 시간) `focus`(i, 카메라가 다가간 사물 index, −1 없음) `focusName`(s) `uncovered`(f, 그 사물의 먼지가 걷힌 비율 0~1) — 전시 모드일 때만 |
+
 (2026-11-13 추가: `input`·`uwb`·`look`·`marks`·`shape`. `state`의 `source` 1은 지금 "UWB 태그(OSC)" 또는 ESP32 — 이름은 `input`을 보세요.)
+(2026-12-19 추가: `exhibition`. UWB 신호가 없어 휴대폰이 대신할 때 `state`의 `source`는 0, `input`의 이름은 "휴대폰 (UWB 대체)".)
 
 `floorCm` = 바닥에서 잰 관객 ↔ 사물 표면 거리(소리와 같은 기준), `handCm` = 손(장치) ↔ 사물 표면 3D 거리.
 `active=0`이면 `pos`·`object`는 보내지 않습니다.
 
-TouchDesigner(`Phone_Twin_Project.toe`)가 이것을 받아 움직임 신호로 바꿔 `Outhost:Outport`(기본 `127.0.0.1:7001`)로 다시 보냅니다:
+TouchDesigner(`Phone_Twin_Project.toe`)가 이것을 받아 움직임 신호로 바꿔 `Outhost:Outport`(기본 `127.0.0.1:7001`)로 다시 보냅니다.
+**언리얼이 7001에서 이것을 받습니다**(`TdInPort`, 시작 화면 "TouchDesigner → 언리얼 포트"): 전시 모드 화면 왼쪽 아래에 TD가 보낸 값(관객 위치·속도·에너지·가까운 사물·UWB)이 그대로 보입니다.
+관객 위치 자체는 `/td/audience`를 쓰지 않습니다(언리얼이 보낸 값이 되돌아오는 것이라). 경유 경로의 UWB 위치는 `/tag/*`로 옵니다.
 
 | 주소 | 인자 |
 |---|---|
@@ -203,8 +215,12 @@ TouchDesigner(`Phone_Twin_Project.toe`)가 이것을 받아 움직임 신호로 
 | `/td/input` | `source name` — 지금 관객을 움직이는 입력 |
 | `/td/look` | `mode on name` — 언리얼 빛 모양(조명이 따라가게) |
 | `/td/marks` | `ax ay bx by source` — 바닥 A·B |
+| `/td/uwb` | `x y z`(f, cm, 게이트웨이 좌표 그대로) `rateHz`(f) `ageS`(f) `fresh`(i) — TD가 받은 UWB 태그 |
+| `/td/uwbpeer` | `ip`(s) — 게이트웨이 주소(1초마다), 언리얼이 진동을 돌려보낼 곳 |
+| `/tag/position` · `/tag/heading` · `/tag/quality` | 경유 경로: 게이트웨이가 보낸 그대로, 받는 즉시 |
 
-TD `signals` CHOP에는 `look`, `light_on`, `marks_source`, `uwb_residual`, `input_age` 채널도 있습니다. 지도(`map`)는 콜리전 외곽 사각형, A 초록·B 파랑·화살표를 그립니다.
+TD `signals` CHOP에는 `look`, `light_on`, `marks_source`, `uwb_residual`, `input_age`, `uwb_live`, `uwb_x/y/z`, `uwb_rate`, `exh_phase`, `exh_seconds` 채널도 있습니다.
+TD 없이 경유 경로를 시험: `py tools/td_standin.py` (td_core.py를 그대로 실행, 7000·8000 수신 → 7001 송신). 장비 없는 관객: `py tools/exhibition_sim.py --mode phone|uwb|both`. 지도(`map`)는 콜리전 외곽 사각형, A 초록·B 파랑·화살표를 그립니다.
 
 `proximity = 1 - floorCm / 근접 범위`(TouchDesigner 설정, 기본 200 cm), 0~1로 자름. 시험: `py tools/osc_test.py both`.
 

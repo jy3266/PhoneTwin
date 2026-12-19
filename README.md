@@ -120,6 +120,19 @@ ARKO_PROJECT에 이미 설치·빌드되어 있습니다(`Plugins/PhoneTwinLink`
 실행하면 **시작 설정 화면**이 먼저 뜹니다: 관객을 움직이는 장치(휴대폰 앱/UWB 태그), 스캔, GitHub 자동 받기, 릴레이(방·키), TouchDesigner 주소·포트, UWB 수신 포트, 진동 장치 IP, 전체 화면. [시작] 전에는 네트워크를 열지 않고, 값은 `%LOCALAPPDATA%\ARKO_PROJECT\Saved\PhoneTwinSetup.json`에 기억됩니다. 실행 중 **F6**으로 다시 열기. 에디터 Play는 예전처럼 바로 시작(Details > Phone Twin|View > `bSetupInEditor`로 에디터에서도 볼 수 있음, 명령줄 `-PhoneTwinSetup`/`-NoPhoneTwinSetup`).
 패키지에는 `Config/DefaultGame.ini`의 릴레이 키가 들어가므로 전시 PC에만 두고 공개하지 마세요(설정 화면에서 다른 키를 넣을 수도 있음).
 
+## 2-E. 전시 모드 (Exhibition)
+
+시작 화면 "보여 주는 방식: 전시", 실행 중 **P**, 콘솔 `PhoneTwin.Exhibition 1`, 명령줄 `-PhoneTwinExhibition`.
+- **완전한 어둠 + 떠다니는 먼지.** 관객은 나비가 아니라 **빛**(밝은 점 + 주변을 밝히는 점광원)이고, 움직이는 곳만 밝아집니다.
+- 점구름 대신 **사물 형태**: 콜리전 편집기의 모양(칸)마다 매끄러운 닫힌 메쉬를 만들고(빈 속은 채움, 스캔 색), 각 메쉬가 **그 모양 그대로의 콜리전**을 가집니다. 이름이 `벽`·`바닥`·`천장`인 모양은 방의 일부라 그리지 않고 콜리전만 둡니다.
+- 사물은 **먼지에 덮여** 있습니다. 손이 45 cm 안으로 오면 **카메라가 그 사물로 다가가고**, 손 주변(14 cm → 머무를수록 34 cm)의 먼지가 걷히며 스캔의 실제 색이 드러납니다. 손이 떠나면 1.2초 뒤부터 7초에 걸쳐 **먼지가 다시 쌓입니다**.
+- 관객 ↔ 사물을 **얇은 선**으로 잇고 그 위에 **거리 숫자**(손 ↔ 사물 표면, cm / m)를 작게 씁니다.
+- 왼쪽 위에 **머문 시간(초)**. 체험이 끝나면(휴대폰 '걷기 테스트' 끝, 또는 3초 동안 신호 없음) **지난 체험** 화면: 머문 초, 만진 사물(다가간·닿은 초, 먼지 걷힌 %), 걷힌 자리만 제 색으로 빛나고 걸어온 길이 바닥에 선으로. 다음 관객이 오면 새로 시작, **R**로 다시 보기. 기록은 `<Saved>/PhoneTwinExhibition/visit_<스캔>_<시각>.json`.
+- 왼쪽 아래 상자 = **TouchDesigner가 언리얼로 보내는 값**(:7001 — 관객 위치·속도·에너지·가까운 사물·UWB). UI는 검정·흰색만.
+- 입력: **UWB 태그 — TouchDesigner 경유(기본) 또는 OSC 직접**, UWB 신호가 없으면 **휴대폰 위치로 대체**(PROTOCOL.md §1-1). 시작 화면에서 고릅니다.
+- 조절: Details > Phone Twin|Exhibition (`ExhZoomDistance`, `ExhRevealStart/Radius`, `ExhRefillDelay/Seconds`, `ExhLineRange`, `ExhLightIntensity/Radius`, `ExhAirDust`/`ExhSurfaceDust`, `ExhDustBrightness` …). 키: Q·E 회전, Z·X 거리, U 정보 창, ESC 종료.
+- 장비 없이 시험: `py tools\exhibition_sim.py --objects "화장대,침대"` (휴대폰), `--mode uwb` (UWB, 8000), `--mode both --uwb-stop 20` (UWB가 끊기면 휴대폰), TD 없이 경유 경로: `py tools\td_standin.py`.
+
 ## 2-0. 콜리전·소리 편집기
 
 `콜리전_편집기.bat`을 더블클릭하면 브라우저에 편집기가 열립니다(Node.js 필요, 이 PC 안에서만 동작). 켤 때 새 스캔을 C:·D: 두 곳에 보관하고, 콜리전이 없는 스캔은 자동으로 만듭니다.
@@ -139,6 +152,7 @@ ARKO_PROJECT에 이미 설치·빌드되어 있습니다(`Plugins/PhoneTwinLink`
 - 시뮬레이션이 켜져 있으면 언리얼 신호가 1초 이상 없을 때 가짜 관객이 돌아다닙니다(신호가 오면 자동으로 실제 값). **전시 때는 끄세요.**
 - 장비 없이 시험: `py tools\osc_test.py both` (언리얼 흉내로 :7000에 보내고 :7001 출력 확인).
 - 네트워크를 다시 만들기: `py touchdesigner\make_toe.py --src <기존.toe> --out <새.toe>` (`td_core.py`가 네트워크의 파이썬 코드).
+- **UWB 받기 (`uwb_in`, 파라미터 `Uwbin`·`Uwbport` 8000·`Uwbforward`·`Uwbsmooth`)**: 라즈베리파이 게이트웨이의 OSC를 TD가 받아 모니터·표에 보여 주고, 그대로 언리얼(:7001)로 넘깁니다. 언리얼 시작 화면에서 "TouchDesigner 경유"를 고르세요. TD 없이 언리얼이 직접 받으려면 `Uwbin`을 끄고 언리얼에서 "OSC 직접".
 
 좌표: 스캔에 바닥 A·B가 있으면 A가 언리얼 원점(0,0,0), A→B가 +X, 위가 +Z입니다(단위 cm). 그래서 ESP32 UWB 앵커 0을 바닥 A에, 앵커 1을 B 방향에 두면 보정 없이 같은 공간이 됩니다.
 

@@ -12,6 +12,7 @@
 		{ "Name": "PhoneTwinLinkEditor", "Type": "Editor", "LoadingPhase": "PostEngineInit" }
 	],
 	"Plugins": [
-		{ "Name": "LidarPointCloud", "Enabled": true }
+		{ "Name": "LidarPointCloud", "Enabled": true },
+		{ "Name": "ProceduralMeshComponent", "Enabled": true }
 	]
 }

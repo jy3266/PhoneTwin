@@ -9,6 +9,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Styling/CoreStyle.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -42,6 +43,10 @@ bool FPhoneTwinSetupValues::Load()
 	J->TryGetStringField(TEXT("espAddress"), EspAddress);
 	J->TryGetBoolField(TEXT("fullscreen"), bFullscreen);
 	J->TryGetBoolField(TEXT("askAtStart"), bAskAtStart);
+	J->TryGetNumberField(TEXT("mode"), Mode);
+	J->TryGetNumberField(TEXT("uwbRoute"), UwbRoute);
+	J->TryGetNumberField(TEXT("tdPort"), TdPort);
+	J->TryGetBoolField(TEXT("phoneFallback"), bPhoneFallback);
 	return true;
 }
 
@@ -61,6 +66,10 @@ bool FPhoneTwinSetupValues::Save() const
 	J->SetStringField(TEXT("espAddress"), EspAddress);
 	J->SetBoolField(TEXT("fullscreen"), bFullscreen);
 	J->SetBoolField(TEXT("askAtStart"), bAskAtStart);
+	J->SetNumberField(TEXT("mode"), Mode);
+	J->SetNumberField(TEXT("uwbRoute"), UwbRoute);
+	J->SetNumberField(TEXT("tdPort"), TdPort);
+	J->SetBoolField(TEXT("phoneFallback"), bPhoneFallback);
 	FString Out;
 	FJsonSerializer::Serialize(J, TJsonWriterFactory<>::Create(&Out));
 	return FFileHelper::SaveStringToFile(Out, *File(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
@@ -74,7 +83,13 @@ FString FPhoneTwinSetupValues::Problem() const
 	if (bOsc && BadPort(OscPort)) return TEXT("TouchDesigner 포트는 1~65535 사이 숫자입니다 (보통 7000)");
 	if (UwbPort != 0 && BadPort(UwbPort)) return TEXT("UWB 수신 포트는 1~65535 사이 숫자입니다 (보통 8000, 끄려면 0)");
 	if (UwbPort == 7777) return TEXT("UWB 수신 포트로 7777은 쓸 수 없습니다 (휴대폰이 쓰는 포트)");
-	if (bOsc && OscPort == UwbPort && (OscHost == TEXT("127.0.0.1") || OscHost == TEXT("localhost"))) return TEXT("TouchDesigner 포트와 UWB 수신 포트가 같습니다");
+	const bool bLocal = OscHost == TEXT("127.0.0.1") || OscHost == TEXT("localhost");
+	if (bOsc && OscPort == UwbPort && bLocal) return TEXT("TouchDesigner 포트와 UWB 수신 포트가 같습니다");
+	if (TdPort != 0 && BadPort(TdPort)) return TEXT("TouchDesigner → 언리얼 포트는 1~65535 사이 숫자입니다 (보통 7001, 끄려면 0)");
+	if (TdPort == 7777) return TEXT("TouchDesigner → 언리얼 포트로 7777은 쓸 수 없습니다 (휴대폰이 쓰는 포트)");
+	if (UwbRoute == 1 && TdPort == 0) return TEXT("TouchDesigner 경유로 UWB를 받으려면 TouchDesigner → 언리얼 포트가 필요합니다 (보통 7001)");
+	if (UwbRoute == 0 && TdPort != 0 && TdPort == UwbPort) return TEXT("UWB 수신 포트와 TouchDesigner → 언리얼 포트가 같습니다");
+	if (bOsc && TdPort != 0 && TdPort == OscPort && bLocal) return TEXT("언리얼 → TouchDesigner 포트와 TouchDesigner → 언리얼 포트가 같습니다 (보통 7000 / 7001)");
 	return FString();
 }
 
@@ -90,14 +105,14 @@ public:
 	bool bHasKey = false;
 	TFunction<void(const FPhoneTwinSetupValues&)> OnStart;
 	TFunction<void()> OnClose, OnQuit;
-	TSharedPtr<SEditableTextBox> Room, Key, OscHost, OscPort, UwbPort, Esp;
+	TSharedPtr<SEditableTextBox> Room, Key, OscHost, OscPort, UwbPort, Esp, TdPort;
 	FString Message;
 
 	void Construct(const FArguments&)
 	{
 		const FSlateFontInfo Title = FCoreStyle::GetDefaultFontStyle("Bold", 20), Body = FCoreStyle::GetDefaultFontStyle("Regular", 12),
 			Small = FCoreStyle::GetDefaultFontStyle("Regular", 10), Head = FCoreStyle::GetDefaultFontStyle("Bold", 12);
-		const FLinearColor Accent(.49f, .83f, .99f), Muted(.62f, .68f, .75f);
+		const FLinearColor Accent(1, 1, 1), Muted(.6f, .6f, .6f);   // black and white only
 
 		auto Label = [&](const FString& S) { return SNew(SBox).WidthOverride(200).VAlign(VAlign_Center)[ SNew(STextBlock).Text(FText::FromString(S)).Font(Body).ColorAndOpacity(FLinearColor::White) ]; };
 		auto Section = [&](const FString& S) { return SNew(STextBlock).Text(FText::FromString(S)).Font(Head).ColorAndOpacity(Accent); };
@@ -109,12 +124,16 @@ public:
 				.OnCheckStateChanged_Lambda([Ptr](ECheckBoxState St) { *Ptr = St == ECheckBoxState::Checked; })
 				[ SNew(STextBlock).Text(FText::FromString(S)).Font(Body).ColorAndOpacity(FLinearColor::White) ];
 		};
-		auto Radio = [&](int32 Value, const FString& S)
+		auto Radio = [&](int32* Field, int32 Value, const FString& S)
 		{
 			return SNew(SCheckBox).Style(FCoreStyle::Get(), "RadioButton")
-				.IsChecked_Lambda([this, Value]() { return V.Source == Value ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-				.OnCheckStateChanged_Lambda([this, Value](ECheckBoxState) { V.Source = Value; })
+				.IsChecked_Lambda([Field, Value]() { return *Field == Value ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([Field, Value](ECheckBoxState) { *Field = Value; })
 				[ SNew(STextBlock).Text(FText::FromString(S)).Font(Body).ColorAndOpacity(FLinearColor::White) ];
+		};
+		auto Pair = [&](TSharedRef<SWidget> A, TSharedRef<SWidget> B)
+		{
+			return SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 18, 0)[ A ] + SHorizontalBox::Slot().AutoWidth()[ B ];
 		};
 		auto Box = [&](TSharedPtr<SEditableTextBox>& Out, const FString& Text, const FString& Hint, TFunction<bool()> Enabled, bool bPassword = false)
 		{
@@ -127,10 +146,11 @@ public:
 		};
 		auto Button = [&](const FString& S, TFunction<void()> Fn, bool bPrimary)
 		{
+			// white with black text for the main action, near-black with white text otherwise
 			return SNew(SButton).ContentPadding(FMargin(18, 8)).HAlign(HAlign_Center)
-				.ButtonColorAndOpacity(bPrimary ? FLinearColor(.2f, .55f, .8f) : FLinearColor(.25f, .3f, .36f))
+				.ButtonColorAndOpacity(bPrimary ? FLinearColor(.95f, .95f, .95f) : FLinearColor(.16f, .16f, .16f))
 				.OnClicked_Lambda([Fn]() { Fn(); return FReply::Handled(); })
-				[ SNew(STextBlock).Text(FText::FromString(S)).Font(Head).ColorAndOpacity(FLinearColor::White) ];
+				[ SNew(STextBlock).Text(FText::FromString(S)).Font(Head).ColorAndOpacity(bPrimary ? FLinearColor::Black : FLinearColor::White) ];
 		};
 
 		ChildSlot
@@ -138,17 +158,23 @@ public:
 			SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, .6f))
 			.HAlign(HAlign_Center).VAlign(VAlign_Center)
 			[
-				SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.02f, .035f, .055f, .97f)).Padding(26)
+				SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, .97f)).Padding(26)
 				[
-					SNew(SBox).WidthOverride(640)
+					SNew(SBox).WidthOverride(660).MaxDesiredHeight(980)
 					[
+						SNew(SScrollBox)
+						+ SScrollBox::Slot()
+						[
 						SNew(SVerticalBox)
 						+ SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("PHONE TWIN  ·  시작 설정"))).Font(Title).ColorAndOpacity(Accent) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 14)[ Note(TEXT("현장에 맞게 확인하고 [시작]을 누르세요. 값은 기억되어 다음 실행 때 그대로 채워집니다. 실행 중에는 F6으로 다시 열 수 있고, ESC는 종료입니다.")) ]
 
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Section(TEXT("관객 · 스캔")) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Section(TEXT("모드 · 관객 · 스캔")) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("보여 주는 방식")),
+							Pair(Radio(&V.Mode, 0, TEXT("기본 (점구름)")), Radio(&V.Mode, 1, TEXT("전시 (Exhibition)")))) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(200, 0, 0, 4)[ Note(TEXT("전시: 어두운 방에 먼지가 날리고 관객은 빛이 됩니다. 사물은 스캔으로 만든 형태로 먼지에 덮여 있다가 손이 다가가면 카메라가 다가가며 먼지가 걷히고, 떠나면 다시 쌓입니다. 끝나면 머문 시간과 만진 사물이 보입니다. 실행 중 P로 전환.")) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("관객을 움직이는 장치")),
-							SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 18, 0)[ Radio(0, TEXT("휴대폰 앱")) ] + SHorizontalBox::Slot().AutoWidth()[ Radio(1, TEXT("UWB 태그 (라즈베리파이)")) ]) ]
+							Pair(Radio(&V.Source, 0, TEXT("휴대폰 앱")), Radio(&V.Source, 1, TEXT("UWB 태그 (라즈베리파이)")))) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("보여 줄 스캔")),
 							SNew(SHorizontalBox)
 							+ SHorizontalBox::Slot().AutoWidth()[ Button(TEXT("< 이전"), [this]() { Step(-1); }, false) ]
@@ -168,7 +194,12 @@ public:
 							SNew(SHorizontalBox)
 							+ SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 8, 0)[ Box(OscHost, V.OscHost, TEXT("127.0.0.1 = 이 PC"), [this]() { return V.bOsc; }) ]
 							+ SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(110)[ Box(OscPort, FString::FromInt(V.OscPort), TEXT("7000"), [this]() { return V.bOsc; }) ] ]) ]
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("UWB 게이트웨이 수신 포트")), Box(UwbPort, FString::FromInt(V.UwbPort), TEXT("8000 (끄려면 0)"), nullptr)) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("UWB를 받는 길")),
+							Pair(Radio(&V.UwbRoute, 1, TEXT("TouchDesigner 경유")), Radio(&V.UwbRoute, 0, TEXT("OSC 직접 (TD 없이)")))) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(200, 0, 0, 4)[ Note(TEXT("경유: 라즈베리파이 → TouchDesigner(uwb_in, 아래 UWB 포트) → 언리얼(아래 TD → 언리얼 포트). TD가 값을 보여 주고 넘깁니다. 직접: 라즈베리파이 → 언리얼(UWB 포트). 두 프로그램이 같은 포트를 열지 않도록 하나만 고르세요.")) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("UWB 게이트웨이 포트")), Box(UwbPort, FString::FromInt(V.UwbPort), TEXT("8000 (끄려면 0)"), nullptr)) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("TouchDesigner → 언리얼 포트")), Box(TdPort, FString::FromInt(V.TdPort), TEXT("7001 (끄려면 0)"), nullptr)) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(200, 2, 0, 4)[ Check(&V.bPhoneFallback, TEXT("UWB 신호가 없으면 휴대폰 위치로 대체")) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("진동 장치 IP")), Box(Esp, V.EspAddress, TEXT("비워 두면 신호를 보낸 장치로 자동"), nullptr)) ]
 
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 4)[ Section(TEXT("화면")) ]
@@ -178,11 +209,12 @@ public:
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
 						[
 							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[ SNew(STextBlock).Font(Body).ColorAndOpacity(FLinearColor(1, .55f, .45f)).AutoWrapText(true)
-								.Text_Lambda([this]() { return FText::FromString(Message); }) ]
+							+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[ SNew(STextBlock).Font(Head).ColorAndOpacity(FLinearColor::White).AutoWrapText(true)
+								.Text_Lambda([this]() { return FText::FromString(Message.IsEmpty() ? Message : TEXT("! ") + Message); }) ]
 							+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)[ SNew(SBox).Visibility_Lambda([this]() { return OnClose ? EVisibility::Visible : EVisibility::Collapsed; })
 								[ Button(TEXT("닫기"), [this]() { if (OnClose) OnClose(); }, false) ] ]
 							+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)[ Button(TEXT("시작"), [this]() { Start(); }, true) ]
+						]
 						]
 					]
 				]
@@ -218,6 +250,7 @@ public:
 		V.OscHost = OscHost->GetText().ToString().TrimStartAndEnd();
 		V.OscPort = Num(OscPort, -1);
 		V.UwbPort = Num(UwbPort, -1);
+		V.TdPort = Num(TdPort, -1);
 		V.EspAddress = Esp->GetText().ToString().TrimStartAndEnd();
 		Message = V.Problem();
 		if (Message.IsEmpty() && OnStart) OnStart(V);

@@ -5,6 +5,7 @@
 #include "PhoneTwinCore.h"
 #include "PhoneTwinCloud.h"
 #include "PhoneTwinCalmSound.h"
+#include "PhoneTwinExhibition.h"
 #include "Materials/Material.h"
 #include "MaterialShared.h"
 #include "RHIGlobals.h"
@@ -331,6 +332,94 @@ bool FPhoneTwinMaterialTest::RunTest(const FString&)
 		TestEqual(TEXT("compile errors"), R->GetCompileErrors().Num(), 0);
 	}
 	TestNotNull(TEXT("material for the actor"), GetImmersiveMaterial());
+	// exhibition: the dusty surface (lit) and the dust motes / visitor light (additive, offset in the vertex shader)
+	for (UMaterial* E : { BuildExhSurfaceMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestA")), RF_Transient),
+		BuildExhDustMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestB")), RF_Transient) })
+	{
+		FMaterialResource* ER = E ? E->GetMaterialResource(GMaxRHIFeatureLevel) : nullptr;
+		TestNotNull(TEXT("exhibition material resource"), ER);
+		if (!ER) continue;
+		ER->FinishCompilation();
+		for (const FString& Err : ER->GetCompileErrors()) AddError(E->GetName() + TEXT(": ") + Err);
+		TestEqual(TEXT("exhibition material compile errors"), ER->GetCompileErrors().Num(), 0);
+	}
+	TestNotNull(TEXT("exhibition surface material for the actor"), GetExhSurfaceMaterial());
+	TestNotNull(TEXT("exhibition dust material for the actor"), GetExhDustMaterial());
 #endif
+	return true;
+}
+
+// exhibition: closed, smooth, outward-facing shapes from collision cells; dust swept off and settling back
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhoneTwinExhibitionTest, "PhoneTwin.Exhibition", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPhoneTwinExhibitionTest::RunTest(const FString&)
+{
+	using namespace PhoneTwin;
+	auto Cheb = [](const FVector& P) { return FMath::Max3(FMath::Abs(P.X), FMath::Abs(P.Y), FMath::Abs(P.Z)); };
+	// a solid 20 cm cube of 2 cm cells around the origin, coloured red by "scan points"
+	TArray<FVector> Cube; FColorGrid Col; Col.Reset(2.5);
+	for (int32 z = -5; z < 5; z++) for (int32 y = -5; y < 5; y++) for (int32 x = -5; x < 5; x++)
+	{
+		const FVector C((x + .5) * 2, (y + .5) * 2, (z + .5) * 2);
+		Cube.Add(C);
+		if (x == -5 || x == 4 || y == -5 || y == 4 || z == -5 || z == 4) Col.Add(C * 1.05, FColor(200, 30, 20));   // "scan points" on the skin
+	}
+	FExhMesh M;
+	TestTrue(TEXT("cube mesh"), BuildShapeMesh(Cube, 2.0, &Col, 3, M));
+	TestTrue(TEXT("cube has vertices"), M.Pos.Num() > 100 && M.Tri.Num() > 300);
+	int32 OnSurface = 0, Outward = 0, Wound = 0, Red = 0;
+	for (int32 v = 0; v < M.Pos.Num(); v++)
+	{
+		if (Cheb(M.Pos[v]) > 8 && Cheb(M.Pos[v]) < 15.5) OnSurface++;   // the skin at 10 cm, grown by one sample
+		if (FVector::DotProduct(M.Nrm[v], M.Pos[v]) > 0) Outward++;
+		if (M.Col[v].R > 150 && M.Col[v].G < 80) Red++;
+	}
+	for (int32 t = 0; t + 2 < M.Tri.Num(); t += 3)
+	{
+		const FVector A = M.Pos[M.Tri[t]], B = M.Pos[M.Tri[t + 1]], C = M.Pos[M.Tri[t + 2]];
+		if (FVector::DotProduct(FVector::CrossProduct(B - A, C - A), (A + B + C) / 3) < 0) Wound++;   // Unreal front face: clockwise seen from outside
+	}
+	const int32 NV = FMath::Max(1, M.Pos.Num()), NT = FMath::Max(1, M.Tri.Num() / 3);
+	TestTrue(*FString::Printf(TEXT("vertices on the cube's surface (%d / %d)"), OnSurface, NV), OnSurface >= NV * 95 / 100);
+	TestTrue(*FString::Printf(TEXT("normals point out (%d / %d)"), Outward, NV), Outward >= NV * 98 / 100);
+	TestTrue(*FString::Printf(TEXT("triangles wound for Unreal (%d / %d)"), Wound, NT), Wound >= NT * 98 / 100);
+	TestTrue(*FString::Printf(TEXT("colours from the scan (%d / %d)"), Red, NV), Red >= NV * 9 / 10);
+
+	// a hollow box (only its skin, as large shapes are stored) becomes solid: no surface inside
+	TArray<FVector> Shell;
+	for (int32 z = -7; z <= 7; z++) for (int32 y = -7; y <= 7; y++) for (int32 x = -7; x <= 7; x++)
+		if (FMath::Abs(x) == 7 || FMath::Abs(y) == 7 || FMath::Abs(z) == 7) Shell.Add(FVector(x, y, z) * 2.0);
+	FExhMesh S;
+	TestTrue(TEXT("shell mesh"), BuildShapeMesh(Shell, 2.0, nullptr, 2, S));
+	double Inner = 1e9; for (const FVector& P : S.Pos) Inner = FMath::Min(Inner, Cheb(P));
+	TestTrue(*FString::Printf(TEXT("no inner surface (closest %.1f cm from the centre, the skin starts at 13)"), Inner), Inner > 12.0);
+
+	// a plate one cell thick still makes a surface
+	TArray<FVector> Plate;
+	for (int32 y = -10; y < 10; y++) for (int32 x = -10; x < 10; x++) Plate.Add(FVector(x * 2.0, y * 2.0, 0));
+	FExhMesh Pl;
+	TestTrue(TEXT("plate mesh"), BuildShapeMesh(Plate, 2.0, nullptr, 2, Pl) && Pl.Pos.Num() > 50);
+	TestTrue(*FString::Printf(TEXT("plate stays thin (%.1f cm)"), Pl.Box.GetSize().Z), Pl.Box.GetSize().Z < 8.0);
+	{
+		// and has no holes: every quad of the plate's top is covered (vertices spread over the whole 40 x 40 cm)
+		int32 Top = 0; for (const FVector& V : Pl.Pos) if (V.Z > 0 && FMath::Abs(V.X) < 16 && FMath::Abs(V.Y) < 16) Top++;
+		TestTrue(*FString::Printf(TEXT("plate top is whole (%d vertices)"), Top), Top > 200);
+	}
+
+	// dust: swept off near the hand, nothing far away, settles back, the record stays
+	FRevealField F; const TArray<FVector> P = { FVector(0, 0, 0), FVector(10, 0, 0), FVector(25, 0, 0), FVector(100, 0, 0) };
+	F.Init(P.Num());
+	TestTrue(TEXT("sweep changes"), F.Sweep(P, FVector::ZeroVector, 30.0, 1.0, 5.0));
+	TestTrue(TEXT("bare at the hand"), F.Now[0] > .95f && F.Now[1] > .95f);
+	TestTrue(*FString::Printf(TEXT("partly at the edge (%.2f)"), F.Now[2]), F.Now[2] > .02f && F.Now[2] < .9f);
+	TestEqual(TEXT("untouched far away"), F.Now[3], 0.f);
+	TestTrue(TEXT("something bare"), F.bAny);
+	TestFalse(TEXT("sweeping again from farther does not cover"), F.Sweep(P, FVector(-200, 0, 0), 30.0, 1.0, 5.0));
+	for (int32 i = 0; i < 8; i++) F.Settle(1.0, 7.0);
+	TestEqual(TEXT("dust settled back"), F.Now[0], 0.f);
+	TestFalse(TEXT("nothing bare now"), F.bAny);
+	TestTrue(TEXT("the record stays"), F.Ever[0] > .95f && F.Ever[3] == 0.f);
+	TestEqual(TEXT("share ever uncovered"), F.EverShare(), .5f);
+	F.Clear();
+	TestEqual(TEXT("new visitor: no record"), F.EverShare(), 0.f);
 	return true;
 }

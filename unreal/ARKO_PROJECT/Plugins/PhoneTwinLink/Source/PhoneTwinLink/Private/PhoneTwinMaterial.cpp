@@ -16,9 +16,14 @@
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionVertexNormalWS.h"
+#include "Materials/MaterialExpressionCameraPositionWS.h"
+#include "Materials/MaterialExpressionComponentMask.h"
 #include "MaterialShared.h"
 #include "RHIGlobals.h"
 #endif
+#include "PhoneTwinExhibition.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPhoneTwinMat, Log, All);
 
@@ -194,5 +199,203 @@ return saturate(Col) * Gain.rgb;
 		else { UE_LOG(LogPhoneTwinMat, Warning, TEXT("immersive material not available: falling back to rebuilding the cloud on the CPU")); }
 		Cached = M;
 		return M;
+	}
+
+	// ================================================================================================ exhibition materials
+	// Dusty surface (lit). C = vertex colour (scan, sRGB bytes), R = TexCoord0 (x dust cleared now, y ever), P = world position (cm),
+	// SA = (review 0..1, time s, dust tint, edge glow), SB = (review glow, -, -, -). Stage 0 base colour, 1 emissive, 2 roughness.
+	static const TCHAR* GExhSurfaceCode = TEXT(R"HLSL(
+float3 Real = pow(saturate(C.rgb), 2.2);
+float Grain = 0; float Amp = 0.5; float Wsum = 0;
+float3 X = P / 2.3;
+for (int o = 0; o < 3; o++)
+{
+	float3 I = floor(X); float3 Fr = frac(X); Fr = Fr * Fr * (3.0 - 2.0 * Fr);
+	float V = 0;
+	for (int k = 0; k < 8; k++)
+	{
+		float3 c = float3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+		float h = frac(sin(dot(I + c, float3(127.1, 311.7, 74.7))) * 43758.5453);
+		float3 w = lerp(1.0 - Fr, Fr, c);
+		V += h * w.x * w.y * w.z;
+	}
+	Grain += V * Amp; Wsum += Amp; Amp *= 0.5; X = X * 2.13 + 17.3;
+}
+Grain /= Wsum;
+float Rv = lerp(R.x, R.y, saturate(SA.x));
+float Thr = 0.18 + 0.62 * Grain;
+float M = smoothstep(Thr - 0.1, Thr + 0.1, Rv);
+float3 Dust = (0.16 + 0.2 * Grain) * SA.z * float3(1, 1, 1);
+if (Stage < 0.5) return lerp(Dust, Real, M);
+if (Stage < 1.5)
+{
+	float Edge = M * (1.0 - M) * 4.0 * step(0.02, Rv);
+	float3 E = float3(1, 1, 1) * Edge * SA.w;
+	E += saturate(SA.x) * SB.x * (Real * M * 0.6 + Dust * (1.0 - M) * 0.05);
+	return E;
+}
+return lerp(1.0, 0.55, M).xxx;
+)HLSL");
+
+	// Dust motes and the visitor's light: camera-facing quads made from one point each (all four corners share it).
+	// P = world position (cm, before the offset), UVc = corner (-1..1), Sd = (seed, kind 0 air / 1 on a surface / 2 the light),
+	// N = normal (surface motes), Cam = camera, DL = (light xyz, lit radius), DH = (hand xyz, sweep 0..1),
+	// DT = (time, mote cm, air brightness, lit gain), DX = (light size cm, light gain, -, fade 0..1). Stage 0 emissive, 1 offset.
+	static const TCHAR* GExhDustCode = TEXT(R"HLSL(
+float Seed = Sd.x; float Kind = Sd.y; float T = DT.x;
+float3 Off = float3(0, 0, 0);
+float3 ToH = P - DH.xyz; float Dh = length(ToH);
+float Push = DH.w * saturate(1.0 - Dh / 45.0); Push *= Push;
+if (Kind < 1.5)
+{
+	float A = Seed * 43.98;
+	float Sp = 0.05 + 0.08 * frac(Seed * 13.7);
+	float AmpD = Kind < 0.5 ? 22.0 : 1.2;
+	Off = float3(sin(T * Sp * 1.3 + A), cos(T * Sp * 1.1 + A * 1.7), sin(T * Sp * 0.7 + A * 2.3) * 0.6) * AmpD;
+	float3 Away = Dh > 0.01 ? ToH / Dh : float3(0, 0, 1);
+	Off += (normalize(N + Away * 0.8 + float3(0, 0, 0.001)) * (Kind > 0.5 ? 38.0 : 22.0) + float3(0, 0, 12.0)) * Push * (0.4 + 0.6 * frac(Seed * 31.3));
+}
+if (Stage > 0.5)
+{
+	float3 Ctr = P + Off;
+	float3 V = normalize(Ctr - Cam);
+	float3 Rt = cross(float3(0, 0, 1), V);
+	Rt = length(Rt) < 0.001 ? float3(1, 0, 0) : normalize(Rt);
+	float3 Up = cross(V, Rt);
+	float Size = Kind > 1.5 ? DX.x : DT.y * (0.6 + 0.8 * frac(Seed * 7.3));
+	return Off + (Rt * UVc.x + Up * UVc.y) * Size;
+}
+float R2 = dot(UVc, UVc);
+if (Kind > 1.5)
+{
+	float Br = 0.86 + 0.14 * sin(T * 1.6);
+	float Core = exp(-R2 * 70.0) * 30.0 + exp(-R2 * 16.0) * 3.0, Glow = exp(-R2 * 4.0) * 0.9;
+	return float3(1, 1, 1) * (Core + Glow) * DX.y * Br * DX.w;
+}
+float Disc = saturate(1.0 - R2); Disc *= Disc;
+float Dl = length(P + Off - DL.xyz) / max(1.0, DL.w);
+float Lit = exp(-Dl * Dl * 2.2);
+float Tw = 0.55 + 0.45 * sin(T * (0.6 + 2.0 * frac(Seed * 17.1)) + Seed * 40.0);
+float B = DT.z * Tw + Lit * DT.w * (Kind > 0.5 ? 0.55 : 1.0);
+B *= (1.0 - 0.85 * Push) * DX.w;
+B *= saturate((length(P - Cam) - 40.0) / 70.0);
+return float3(1, 1, 1) * B * Disc;
+)HLSL");
+
+	const TCHAR* ExhSurfaceMaterialPath() { return TEXT("/Game/PhoneTwinRuntime/M_PhoneTwinExhSurface.M_PhoneTwinExhSurface"); }
+	const TCHAR* ExhDustMaterialPath() { return TEXT("/Game/PhoneTwinRuntime/M_PhoneTwinExhDust.M_PhoneTwinExhDust"); }
+
+#if WITH_EDITOR
+	namespace
+	{
+		struct FGraph
+		{
+			UMaterial* M;
+			UMaterialExpression* Add(UMaterialExpression* E) { E->Material = M; M->GetExpressionCollection().AddExpression(E); return E; }
+			template<class T> T* New() { return Cast<T>(Add(NewObject<T>(M))); }
+			UMaterialExpression* Vec4(const TCHAR* Name, const FLinearColor& Default)
+			{
+				auto* P = New<UMaterialExpressionVectorParameter>(); P->ParameterName = Name; P->DefaultValue = Default;
+				auto* Ap = New<UMaterialExpressionAppendVector>(); Ap->A.Connect(0, P); Ap->B.Connect(4, P);
+				return Ap;
+			}
+			UMaterialExpression* Tex(int32 Index) { auto* T = New<UMaterialExpressionTextureCoordinate>(); T->CoordinateIndex = Index; return T; }
+			struct FIn { const TCHAR* Name; UMaterialExpression* E; int32 Out; };
+			UMaterialExpressionCustom* Custom(const TCHAR* Code, const TCHAR* Desc, const TArray<FIn>& In, float Stage)
+			{
+				auto* Cu = New<UMaterialExpressionCustom>();
+				Cu->Code = Code; Cu->OutputType = CMOT_Float3; Cu->Description = Desc;
+				Cu->Inputs.Reset();
+				for (const FIn& I : In) { FCustomInput C; C.InputName = I.Name; C.Input.Connect(I.Out, I.E); Cu->Inputs.Add(C); }
+				auto* K = New<UMaterialExpressionConstant>(); K->R = Stage;
+				FCustomInput S; S.InputName = TEXT("Stage"); S.Input.Connect(0, K); Cu->Inputs.Add(S);
+				return Cu;
+			}
+		};
+	}
+
+	UMaterial* BuildExhSurfaceMaterial(UObject* Outer, FName Name, EObjectFlags Flags)
+	{
+		UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+		M->MaterialDomain = MD_Surface;
+		M->SetShadingModel(MSM_DefaultLit);
+		M->BlendMode = BLEND_Opaque;
+		M->TwoSided = true;
+		FGraph G{ M };
+		auto* VC = G.New<UMaterialExpressionVertexColor>();
+		auto* WP = G.New<UMaterialExpressionWorldPosition>();
+		const TArray<FGraph::FIn> In = { { TEXT("C"), VC, 0 }, { TEXT("R"), G.Tex(0), 0 }, { TEXT("P"), WP, 0 },
+			{ TEXT("SA"), G.Vec4(TEXT("PT_SA"), FLinearColor(0, 0, 1, .6f)), 0 }, { TEXT("SB"), G.Vec4(TEXT("PT_SB"), FLinearColor(1, 0, 0, 0)), 0 } };
+		UMaterialEditorOnlyData* Ed = M->GetEditorOnlyData();
+		Ed->BaseColor.Connect(0, G.Custom(GExhSurfaceCode, TEXT("PhoneTwinDustBase"), In, 0));
+		Ed->EmissiveColor.Connect(0, G.Custom(GExhSurfaceCode, TEXT("PhoneTwinDustGlow"), In, 1));
+		auto* Mask = G.New<UMaterialExpressionComponentMask>(); Mask->R = true; Mask->G = Mask->B = Mask->A = false;
+		Mask->Input.Connect(0, G.Custom(GExhSurfaceCode, TEXT("PhoneTwinDustRough"), In, 2));
+		Ed->Roughness.Connect(0, Mask);
+		auto* Spec = G.New<UMaterialExpressionConstant>(); Spec->R = .3f;
+		Ed->Specular.Connect(0, Spec);
+		M->PreEditChange(nullptr);
+		M->PostEditChange();
+		return M;
+	}
+
+	UMaterial* BuildExhDustMaterial(UObject* Outer, FName Name, EObjectFlags Flags)
+	{
+		UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+		M->MaterialDomain = MD_Surface;
+		M->SetShadingModel(MSM_Unlit);
+		M->BlendMode = BLEND_Additive;
+		M->TwoSided = true;
+		FGraph G{ M };
+		auto* WP = G.New<UMaterialExpressionWorldPosition>();
+		WP->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;   // the mote's own point, also in the pixel shader
+		const TArray<FGraph::FIn> In = { { TEXT("P"), WP, 0 }, { TEXT("UVc"), G.Tex(0), 0 }, { TEXT("Sd"), G.Tex(1), 0 },
+			{ TEXT("N"), G.New<UMaterialExpressionVertexNormalWS>(), 0 }, { TEXT("Cam"), G.New<UMaterialExpressionCameraPositionWS>(), 0 },
+			{ TEXT("DL"), G.Vec4(TEXT("PT_DL"), FLinearColor(0, 0, 0, 180)), 0 }, { TEXT("DH"), G.Vec4(TEXT("PT_DH"), FLinearColor(0, 0, -1e5f, 0)), 0 },
+			{ TEXT("DT"), G.Vec4(TEXT("PT_DT"), FLinearColor(0, .45f, .05f, 1.2f)), 0 }, { TEXT("DX"), G.Vec4(TEXT("PT_DX"), FLinearColor(40, 1, 0, 1)), 0 } };
+		UMaterialEditorOnlyData* Ed = M->GetEditorOnlyData();
+		Ed->EmissiveColor.Connect(0, G.Custom(GExhDustCode, TEXT("PhoneTwinMoteColour"), In, 0));
+		Ed->WorldPositionOffset.Connect(0, G.Custom(GExhDustCode, TEXT("PhoneTwinMoteOffset"), In, 1));
+		M->PreEditChange(nullptr);
+		M->PostEditChange();
+		return M;
+	}
+#endif
+
+	static UMaterialInterface* GetSavedOrBuilt(const TCHAR* Path, UMaterial* (*Build)(UObject*, FName, EObjectFlags), const TCHAR* TransientName, TWeakObjectPtr<UMaterialInterface>& Cached, bool& bTried)
+	{
+		if (Cached.IsValid()) return Cached.Get();
+		if (bTried) return nullptr;
+		bTried = true;
+		UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+		if (!M && Build) { UMaterial* B = Build(GetTransientPackage(), TransientName, RF_Transient); B->AddToRoot(); M = B; }
+		if (UMaterial* Base = M ? M->GetMaterial() : nullptr)
+			if (FMaterialResource* R = Base->GetMaterialResource(GMaxRHIFeatureLevel)) R->FinishCompilation();
+#endif
+		if (M) { UE_LOG(LogPhoneTwinMat, Log, TEXT("exhibition material: %s"), *M->GetPathName()); }
+		else { UE_LOG(LogPhoneTwinMat, Warning, TEXT("exhibition material %s not available (packaged without PhoneTwin.SaveMaterial?)"), Path); }
+		Cached = M;
+		return M;
+	}
+
+	UMaterialInterface* GetExhSurfaceMaterial()
+	{
+		static TWeakObjectPtr<UMaterialInterface> Cached; static bool bTried = false;
+#if WITH_EDITOR
+		return GetSavedOrBuilt(ExhSurfaceMaterialPath(), &BuildExhSurfaceMaterial, TEXT("M_PhoneTwinExhSurface_Transient"), Cached, bTried);
+#else
+		return GetSavedOrBuilt(ExhSurfaceMaterialPath(), nullptr, nullptr, Cached, bTried);
+#endif
+	}
+
+	UMaterialInterface* GetExhDustMaterial()
+	{
+		static TWeakObjectPtr<UMaterialInterface> Cached; static bool bTried = false;
+#if WITH_EDITOR
+		return GetSavedOrBuilt(ExhDustMaterialPath(), &BuildExhDustMaterial, TEXT("M_PhoneTwinExhDust_Transient"), Cached, bTried);
+#else
+		return GetSavedOrBuilt(ExhDustMaterialPath(), nullptr, nullptr, Cached, bTried);
+#endif
 	}
 }

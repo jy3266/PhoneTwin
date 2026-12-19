@@ -156,22 +156,22 @@ public:
 		{
 			return SNew(SButton)
 				.HAlign(HAlign_Center)
-				.ButtonColorAndOpacity_Lambda([this, Color]() { APhoneTwinScanActor* A = Owner.Get(); return A && Color ? FSlateColor(Color(A)) : FSlateColor(FLinearColor(.25f, .3f, .36f)); })
+				.ButtonColorAndOpacity_Lambda([this, Color]() { APhoneTwinScanActor* A = Owner.Get(); return A && Color ? FSlateColor(Color(A)) : FSlateColor(FLinearColor(.14f, .14f, .14f)); })
 				.OnClicked_Lambda([this, Click]() { if (APhoneTwinScanActor* A = Owner.Get()) Click(A); return FReply::Handled(); })
 				[ SNew(STextBlock).Text(Label).Font(Body).ColorAndOpacity(FLinearColor::White) ];
 		};
 		auto SourceColor = [](EPhoneTwinSource S) { return [S](APhoneTwinScanActor* A) {
-			return A->Source != S ? FLinearColor(.22f, .26f, .32f) : A->IsSourceAlive(S) ? FLinearColor(.05f, .55f, .3f) : FLinearColor(.75f, .45f, .05f); }; };
+			return A->Source != S ? FLinearColor(.08f, .08f, .08f) : A->IsSourceAlive(S) ? FLinearColor(.5f, .5f, .5f) : FLinearColor(.28f, .28f, .28f); }; };   // black and white only: brighter = selected and live
 
 		ChildSlot.HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(14)
 		[
-			SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.015f, .03f, .05f, .82f)).Padding(12)
+			SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, .82f)).Padding(12)
 			[
 				SNew(SBox).WidthOverride(440)
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()
-					[ SNew(STextBlock).Text(FText::FromString(TEXT("PHONE TWIN v4  ·  ARKO"))).Font(Title).ColorAndOpacity(FLinearColor(.49f, .83f, .99f)) ]
+					[ SNew(STextBlock).Text(FText::FromString(TEXT("PHONE TWIN v4  ·  ARKO"))).Font(Title).ColorAndOpacity(FLinearColor::White) ]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 4)
 					[
 						SNew(SHorizontalBox)
@@ -187,18 +187,18 @@ public:
 					[ SNew(SBox).HeightOverride(14)
 						[ SNew(SProgressBar)
 							.Percent_Lambda([this]() { APhoneTwinScanActor* A = Owner.Get(); return TOptional<float>(A ? A->Intensity : 0.f); })
-							.FillColorAndOpacity_Lambda([this]() { APhoneTwinScanActor* A = Owner.Get(); return FSlateColor(A && A->bContact ? FLinearColor(1, .15f, .1f) : FLinearColor(1, .55f, .1f)); }) ] ]
+							.FillColorAndOpacity_Lambda([this]() { APhoneTwinScanActor* A = Owner.Get(); return FSlateColor(A && A->bContact ? FLinearColor::White : FLinearColor(.62f, .62f, .62f)); }) ] ]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 2)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 3, 0) [ Button(FText::FromString(TEXT("[G] GitHub 동기화")), [](APhoneTwinScanActor* A) { A->SyncNow(); }) ]
 						+ SHorizontalBox::Slot().FillWidth(1).Padding(3, 0, 3, 0) [ Button(FText::FromString(TEXT("[N] 다음 스캔")), [](APhoneTwinScanActor* A) { A->LoadNextScan(); }) ]
 						+ SHorizontalBox::Slot().FillWidth(1).Padding(3, 0, 0, 0) [ Button(FText::FromString(TEXT("[V] 보기 전환")), [](APhoneTwinScanActor* A) { A->CycleView(); },
-							[](APhoneTwinScanActor* A) { return A->GetView() != EPhoneTwinView::Player ? FLinearColor(.05f, .4f, .6f) : FLinearColor(.25f, .3f, .36f); }) ]
+							[](APhoneTwinScanActor* A) { return A->GetView() != EPhoneTwinView::Player ? FLinearColor(.5f, .5f, .5f) : FLinearColor(.14f, .14f, .14f); }) ]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
-					[ SNew(STextBlock).Font(Small).ColorAndOpacity(FLinearColor(.6f, .66f, .73f)).AutoWrapText(true)
-						.Text(FText::FromString(TEXT("1·2 입력 전환 · V 보기(전체/장치/캐릭터) · Q·E 회전 · 휠·Z·X 거리 · [ ] 점 크기 · K 빛 켬/끔 · B 콜리전 보기 · C 장치 시점 · H 점구름만/레벨 보기 · N 다음 스캔 · G 동기화 · M 마우스 · F6 시작 설정 · 7·8 UWB 태그를 바닥 A·B에 두고 좌표 맞춤 (9 지움)"))) ]
+					[ SNew(STextBlock).Font(Small).ColorAndOpacity(FLinearColor(.62f, .62f, .62f)).AutoWrapText(true)
+						.Text(FText::FromString(TEXT("1·2 입력 전환 · V 보기(전체/장치/캐릭터) · Q·E 회전 · 휠·Z·X 거리 · [ ] 점 크기 · K 빛 켬/끔 · B 콜리전 보기 · C 장치 시점 · H 점구름만/레벨 보기 · N 다음 스캔 · G 동기화 · M 마우스 · P 전시 모드 (R 지난 체험 · U 이 정보) · F6 시작 설정 · 7·8 UWB 태그를 바닥 A·B에 두고 좌표 맞춤 (9 지움)"))) ]
 				]
 			]
 		];
@@ -220,6 +220,7 @@ APhoneTwinScanActor::APhoneTwinScanActor()
 	OverviewCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("OverviewCamera")); OverviewCamera->SetupAttachment(Root);
 	OverviewCamera->SetFieldOfView(60.f);
 	OverviewCamera->SetAutoActivate(false);
+	ExhRoot = CreateDefaultSubobject<USceneComponent>(TEXT("Exhibition")); ExhRoot->SetupAttachment(Root);
 }
 
 void APhoneTwinScanActor::BeginPlay()
@@ -264,6 +265,15 @@ void APhoneTwinScanActor::BeginPlay()
 	if (bHideLevelGeometry) SetHideLevelGeometry(true);
 	SetView(bFollowTracker ? EPhoneTwinView::Tracker : StartView);
 	ApplyLook();
+	{
+		FString Route;   // -PhoneTwinRoute=direct|td
+		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinRoute="), Route)) UwbRoute = Route.StartsWith(TEXT("d"), ESearchCase::IgnoreCase) ? EPhoneTwinUwbRoute::Direct : EPhoneTwinUwbRoute::TouchDesigner;
+		if (FParse::Param(FCommandLine::Get(), TEXT("PhoneTwinExhibition"))) bExhibitionMode = true;
+		if (FParse::Param(FCommandLine::Get(), TEXT("NoPhoneTwinRelay"))) bUseRelay = false;
+		FString Src;   // -PhoneTwinSource=phone|uwb
+		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinSource="), Src)) Source = Src.StartsWith(TEXT("p"), ESearchCase::IgnoreCase) ? EPhoneTwinSource::Phone : EPhoneTwinSource::Esp32;   // tests: nothing reaches the real relay (visitor trails)
+		if (bExhibitionMode) { bExhibitionMode = false; SetExhibition(true); }
+	}
 
 	// the packaged game asks first (start screen); the editor starts right away with the Details values
 #if WITH_EDITOR
@@ -297,10 +307,12 @@ void APhoneTwinScanActor::StopRuntime()
 	if (!bRuntimeStarted) return;
 	bRuntimeStarted = false;
 	// make sure no motor keeps running
-	if (Socket) { bTracking = false; Intensity = 0; bContact = false; SendHaptics(); }
+	if (Socket || OutSocket) { bTracking = false; Intensity = 0; bContact = false; SendHaptics(); }
 	if (Relay.IsValid()) { Relay->OnClosed().Clear(); Relay->OnMessage().Clear(); Relay->OnConnected().Clear(); Relay->OnConnectionError().Clear(); Relay->Close(); Relay.Reset(); }
 	if (Socket) { Socket->Close(); ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(Socket); Socket = nullptr; }
+	if (OutSocket) { OutSocket->Close(); ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(OutSocket); OutSocket = nullptr; }
 	if (UwbSocket) { UwbSocket->Close(); ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(UwbSocket); UwbSocket = nullptr; }
+	if (TdSocket) { TdSocket->Close(); ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(TdSocket); TdSocket = nullptr; }
 }
 
 void APhoneTwinScanActor::QuitNow()
@@ -321,6 +333,7 @@ void APhoneTwinScanActor::ShowSetup(bool bAtStart)
 	{
 		V.Source = Source == EPhoneTwinSource::Phone ? 0 : 1; V.bAutoSync = bAutoSync; V.bRelay = bUseRelay; V.RelayRoom = BuiltInRelayRoom;
 		V.bOsc = bSendOsc; V.OscHost = OscAddress; V.OscPort = OscPort; V.UwbPort = bUwbOscInput ? UwbOscPort : 0; V.EspAddress = EspAddress;
+		V.Mode = bExhibitionMode ? 1 : 0; V.UwbRoute = UwbRoute == EPhoneTwinUwbRoute::TouchDesigner ? 1 : 0; V.TdPort = TdInPort; V.bPhoneFallback = bUwbPhoneFallback;
 	}
 	TArray<FString> Ids; for (const FPhoneTwinLocalScan& L : FPhoneTwinSync::LocalScans()) Ids.Add(L.Id);
 	TWeakObjectPtr<APhoneTwinScanActor> Weak(this);
@@ -342,7 +355,7 @@ void APhoneTwinScanActor::CloseSetup()
 	if (!SetupWidget.IsValid()) return;
 	if (UGameViewportClient* VP = GetWorld() ? GetWorld()->GetGameViewport() : nullptr) VP->RemoveViewportWidgetContent(SetupWidget.ToSharedRef());
 	SetupWidget.Reset();
-	if (Hud.IsValid()) Hud->SetVisibility(EVisibility::SelfHitTestInvisible);
+	if (Hud.IsValid()) Hud->SetVisibility(bExhibitionMode && !bExhHud ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible);
 	ShowMouse(bMouse);
 }
 
@@ -358,6 +371,10 @@ void APhoneTwinScanActor::ApplySetup(const FPhoneTwinSetupValues& V)
 	bSendOsc = V.bOsc; OscAddress = V.OscHost; OscPort = V.OscPort;
 	bUwbOscInput = V.UwbPort > 0; if (V.UwbPort > 0) UwbOscPort = V.UwbPort;
 	EspAddress = V.EspAddress;
+	UwbRoute = V.UwbRoute == 1 ? EPhoneTwinUwbRoute::TouchDesigner : EPhoneTwinUwbRoute::Direct;
+	bListenTouchDesigner = V.TdPort > 0; if (V.TdPort > 0) TdInPort = V.TdPort;
+	bUwbPhoneFallback = V.bPhoneFallback;
+	SetExhibition(V.Mode == 1);
 	// a scan picked on the screen stays on show; automatic = what the editor saved last, else the newest
 	bScanFromCmdLine = !V.Scan.IsEmpty();
 	const FString Want = V.Scan.IsEmpty() ? (bFollowEditorScan ? EditorScan() : FString()) : V.Scan;
@@ -399,13 +416,72 @@ void APhoneTwinScanActor::OpenSocket()
 		.BoundToAddress(FIPv4Address::Any).BoundToPort(ListenPort).WithReceiveBufferSize(1 << 16).WithSendBufferSize(1 << 16).WithBroadcast().Build();
 	if (!Socket) { UE_LOG(LogPhoneTwin, Error, TEXT("UDP %d를 열 수 없습니다 (다른 프로그램이 사용 중?)"), ListenPort); }
 	else { UE_LOG(LogPhoneTwin, Log, TEXT("UDP %d listening"), ListenPort); }
-	if (bUwbOscInput && UwbOscPort > 0 && UwbOscPort != ListenPort)
+	OutSocket = FUdpSocketBuilder(TEXT("PhoneTwinOut")).AsNonBlocking().BoundToAddress(FIPv4Address::Any).BoundToPort(0)
+		.WithReceiveBufferSize(1 << 16).WithSendBufferSize(1 << 18).WithBroadcast().Build();
+	if (!OutSocket) UE_LOG(LogPhoneTwin, Warning, TEXT("send socket failed: sending from UDP %d"), ListenPort);
+	// the gateway straight to Unreal; in the TouchDesigner route TouchDesigner listens on that port instead and passes /tag/* on
+	if (bUwbOscInput && UwbRoute == EPhoneTwinUwbRoute::Direct && UwbOscPort > 0 && UwbOscPort != ListenPort)
 	{
 		UwbSocket = FUdpSocketBuilder(TEXT("PhoneTwinUwbOsc")).AsNonBlocking().AsReusable()
 			.BoundToAddress(FIPv4Address::Any).BoundToPort(UwbOscPort).WithReceiveBufferSize(1 << 16).Build();
 		if (!UwbSocket) { UE_LOG(LogPhoneTwin, Error, TEXT("OSC %d (UWB 태그)를 열 수 없습니다 (다른 프로그램이 사용 중?)"), UwbOscPort); }
 		else { UE_LOG(LogPhoneTwin, Log, TEXT("OSC %d listening for the UWB tag (%s)"), UwbOscPort, *UwbOscAddress); }
 	}
+	if (bListenTouchDesigner && TdInPort > 0 && TdInPort != ListenPort && !(UwbSocket && TdInPort == UwbOscPort))
+	{
+		TdSocket = FUdpSocketBuilder(TEXT("PhoneTwinTdOsc")).AsNonBlocking().AsReusable()
+			.BoundToAddress(FIPv4Address::Any).BoundToPort(TdInPort).WithReceiveBufferSize(1 << 18).Build();
+		if (!TdSocket) { UE_LOG(LogPhoneTwin, Error, TEXT("OSC %d (TouchDesigner → 언리얼)를 열 수 없습니다 (다른 프로그램이 사용 중?)"), TdInPort); }
+		else { UE_LOG(LogPhoneTwin, Log, TEXT("OSC %d listening for TouchDesigner (/td/*%s)"), TdInPort, UwbRoute == EPhoneTwinUwbRoute::TouchDesigner ? TEXT(" and the UWB tag's /tag/*") : TEXT("")); }
+	}
+}
+
+// ------------------------------------------------------------------------------------------------ TouchDesigner -> Unreal (OSC, TdInPort)
+void APhoneTwinScanActor::ReceiveTdOsc()
+{
+	if (!TdSocket) return;
+	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	TSharedRef<FInternetAddr> From = SS->CreateInternetAddr();
+	uint8 Buf[4096]; int32 Read = 0; uint32 Pending = 0;
+	TArray<PhoneTwin::FOscIn> Msgs;
+	for (int32 Guard = 0; Guard < 4000 && TdSocket->HasPendingData(Pending); Guard++)
+	{
+		if (!TdSocket->RecvFrom(Buf, sizeof(Buf), Read, *From) || Read <= 0) continue;
+		Msgs.Reset();
+		if (!PhoneTwin::ParseOscPacket(Buf, Read, Msgs)) continue;
+		const FString Ip = From->ToString(false);
+		for (const PhoneTwin::FOscIn& M : Msgs) HandleTdOsc(M, Ip);
+	}
+}
+
+void APhoneTwinScanActor::HandleTdOsc(const PhoneTwin::FOscIn& M, const FString& From)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	TdLastTime = Now; TdPackets++; TdRateCount++; TdFrom = From;
+	if (M.Address.StartsWith(TEXT("/tag/")))
+	{
+		// the gateway's own messages, passed on by TouchDesigner: used exactly like the direct route (A·B marks, heading)
+		TdTagTime = Now; TdTagCount++;
+		if (UwbRoute == EPhoneTwinUwbRoute::TouchDesigner) HandleUwbOsc(M, TdUwbPeer.IsEmpty() ? FString(TEXT("TouchDesigner")) : TdUwbPeer);
+		return;
+	}
+	if (M.Address == TEXT("/td/uwbpeer") && M.Str.Num() && !M.Str[0].IsEmpty()) TdUwbPeer = M.Str[0];   // the gateway's IP: vibration goes back there
+	FTdValue& V = TdValues.FindOrAdd(M.Address);
+	V.Num = M.Num; V.Str = M.Str; V.Time = Now;
+}
+
+const APhoneTwinScanActor::FTdValue* APhoneTwinScanActor::Td(const TCHAR* Address, double MaxAge) const
+{
+	const FTdValue* V = TdValues.Find(Address);
+	return V && GetWorld() && GetWorld()->GetTimeSeconds() - V->Time <= MaxAge ? V : nullptr;
+}
+
+FString APhoneTwinScanActor::InputText() const
+{
+	if (bPhoneStandIn) return TEXT("휴대폰 위치 (UWB 신호 없음 → 대체 중)");
+	if (Source == EPhoneTwinSource::Phone) return TEXT("휴대폰 (ARCore)");
+	return UwbRoute == EPhoneTwinUwbRoute::TouchDesigner ? FString::Printf(TEXT("UWB 태그 · TouchDesigner 경유 (:%d)"), TdInPort)
+		: FString::Printf(TEXT("UWB 태그 · OSC 직접 (:%d)"), UwbOscPort);
 }
 
 // ------------------------------------------------------------------------------------------------ UWB tag via the Raspberry Pi (OSC)
@@ -416,8 +492,9 @@ void APhoneTwinScanActor::ReceiveUwbOsc()
 	TSharedRef<FInternetAddr> From = SS->CreateInternetAddr();
 	uint8 Buf[2048]; int32 Read = 0; uint32 Pending = 0;
 	TArray<PhoneTwin::FOscIn> Msgs;
-	while (UwbSocket->HasPendingData(Pending) && UwbSocket->RecvFrom(Buf, sizeof(Buf), Read, *From))
+	for (int32 Guard = 0; Guard < 1024 && UwbSocket->HasPendingData(Pending); Guard++)
 	{
+		if (!UwbSocket->RecvFrom(Buf, sizeof(Buf), Read, *From) || Read <= 0) continue;   // a stale "port unreachable" (Windows): skip
 		Msgs.Reset();
 		if (!PhoneTwin::ParseOscPacket(Buf, Read, Msgs)) continue;
 		const FString Ip = From->ToString(false);
@@ -448,7 +525,8 @@ void APhoneTwinScanActor::HandleUwbOsc(const PhoneTwin::FOscIn& M, const FString
 			if (D.Size() * 100.0 >= UwbHeadingStepCm) { EspPose.Yaw = FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)); UwbHeadingFrom = R; }
 		}
 		EspPose.bValid = true; EspPose.Seq++;
-		Esp.LastTime = Now; Esp.Address = From; Esp.Seq = EspPose.Seq; Esp.Packets++;
+		Esp.LastTime = Now; Esp.Seq = EspPose.Seq; Esp.Packets++;
+		if (From != TEXT("TouchDesigner") || Esp.Address.IsEmpty()) Esp.Address = From;   // via TD: keep the gateway's IP once TD told it (/td/uwbpeer)
 		bEspFromOsc = true;
 	}
 	else if (M.Address == TEXT("/tag/heading") && M.Num.Num() >= 1 && FMath::IsFinite(M.Num[0])) { EspPose.Yaw = UwbMarks.YawToRoom(M.Num[0]); UwbHeadingTime = Now; bUwbHeadingFrom = false; }
@@ -517,17 +595,23 @@ void APhoneTwinScanActor::LoadUwbMarks()
 
 void APhoneTwinScanActor::Receive()
 {
-	if (!Socket) return;
 	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	TSharedRef<FInternetAddr> From = SS->CreateInternetAddr();
 	uint8 Buf[1024]; int32 Read = 0; uint32 Pending = 0;
-	while (Socket->HasPendingData(Pending) && Socket->RecvFrom(Buf, sizeof(Buf) - 1, Read, *From))
+	// the listening socket, and the send socket (a device may answer to the port it was sent from, e.g. PTA1).
+	// A failed receive is a "port unreachable" left over from an earlier send (Windows): skip it, do not stop reading.
+	for (FSocket* S : { Socket, OutSocket })
 	{
-		Buf[Read] = 0;
-		FString Text = UTF8_TO_TCHAR((const ANSICHAR*)Buf);
-		TArray<FString> Lines; Text.ParseIntoArrayLines(Lines);
-		const FString Ip = From->ToString(false);
-		for (const FString& L : Lines) HandleLine(L, Ip);
+		if (!S) continue;
+		for (int32 Guard = 0; Guard < 1024 && S->HasPendingData(Pending); Guard++)
+		{
+			if (!S->RecvFrom(Buf, sizeof(Buf) - 1, Read, *From) || Read <= 0) continue;
+			Buf[Read] = 0;
+			FString Text = UTF8_TO_TCHAR((const ANSICHAR*)Buf);
+			TArray<FString> Lines; Text.ParseIntoArrayLines(Lines);
+			const FString Ip = From->ToString(false);
+			for (const FString& L : Lines) HandleLine(L, Ip);
+		}
 	}
 }
 
@@ -600,24 +684,26 @@ void APhoneTwinScanActor::TickRelay(float DeltaSeconds)
 
 void APhoneTwinScanActor::SendTo(const FString& Address, int32 Port, const FString& Line)
 {
-	if (!Socket || Address.IsEmpty()) return;
+	FSocket* Out = OutSocket ? OutSocket : Socket;
+	if (!Out || Address.IsEmpty()) return;
 	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	TSharedRef<FInternetAddr> To = SS->CreateInternetAddr();
 	bool bValidIp = false; To->SetIp(*Address, bValidIp); To->SetPort(Port);
 	if (!bValidIp) return;
 	FTCHARToUTF8 U(*Line); int32 Sent = 0;
-	Socket->SendTo((const uint8*)U.Get(), U.Length(), Sent, *To);
+	Out->SendTo((const uint8*)U.Get(), U.Length(), Sent, *To);
 }
 
 void APhoneTwinScanActor::SendBytes(const FString& Address, int32 Port, const TArray<uint8>& Bytes)
 {
-	if (!Socket || Address.IsEmpty()) return;
+	FSocket* Out = OutSocket ? OutSocket : Socket;
+	if (!Out || Address.IsEmpty()) return;
 	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	TSharedRef<FInternetAddr> To = SS->CreateInternetAddr();
 	bool bValidIp = false; To->SetIp(*Address, bValidIp); To->SetPort(Port);
 	if (!bValidIp) return;
 	int32 Sent = 0;
-	Socket->SendTo(Bytes.GetData(), Bytes.Num(), Sent, *To);
+	Out->SendTo(Bytes.GetData(), Bytes.Num(), Sent, *To);
 }
 
 FVector APhoneTwinScanActor::TrackerRoomM() const { return FVector(TrackerPos.X, -TrackerPos.Y, TrackerPos.Z) / 100.0; }
@@ -629,16 +715,24 @@ void APhoneTwinScanActor::SendOsc()
 	using PhoneTwin::FOscMessage;
 	const auto Room = [](const FVector& UE) { return FVector(UE.X, -UE.Y, UE.Z) / 100.0; };
 	SendBytes(OscAddress, OscPort, FOscMessage(TEXT("/phonetwin/state")).Int(bTracking ? 1 : 0).Int(IsStarted() ? 1 : 0)
-		.Int(Source == EPhoneTwinSource::Phone ? 0 : 1).Int(Objects.Num()).Encode());
+		.Int(ActiveSource() == EPhoneTwinSource::Phone ? 0 : 1).Int(Objects.Num()).Encode());
 	SendBytes(OscAddress, OscPort, FOscMessage(TEXT("/phonetwin/scan")).Str(LoadedScanId).Encode());
 
-	// which input drives the audience, and how fresh it is
+	// which input drives the audience, and how fresh it is (the phone standing in for a silent UWB tag says so)
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0;
-	const bool bPhoneIn = Source == EPhoneTwinSource::Phone;
+	const bool bPhoneIn = ActiveSource() == EPhoneTwinSource::Phone;
 	const FLink& In = bPhoneIn ? Phone : Esp;
 	SendBytes(OscAddress, OscPort, FOscMessage(TEXT("/phonetwin/input")).Int(bPhoneIn ? 0 : 1)
-		.Str(bPhoneIn ? TEXT("휴대폰") : (bEspFromOsc ? TEXT("UWB 태그") : TEXT("ESP32"))).Float(In.Packets > 0 ? (float)(Now - In.LastTime) : -1.f).Encode());
-	if (!bPhoneIn && bEspFromOsc)   // UWB gateway quality: residual m, anchors used, fresh (the Apeficiation gateway sends none -> -1 0 0)
+		.Str(bPhoneStandIn ? TEXT("휴대폰 (UWB 대체)") : bPhoneIn ? TEXT("휴대폰") : (bEspFromOsc ? TEXT("UWB 태그") : TEXT("ESP32"))).Float(In.Packets > 0 ? (float)(Now - In.LastTime) : -1.f).Encode());
+	if (bExhibitionMode)   // exhibition: visit phase, seconds in the room, the object being zoomed on
+	{
+		const int32 Phase = (int32)ExhPhase;
+		const float Secs = ExhFrame.Seconds;
+		const bool bFocus = ExhObjs.IsValidIndex(ExhFocus) && Objects.IsValidIndex(ExhObjs[ExhFocus].Obj);
+		SendBytes(OscAddress, OscPort, FOscMessage(TEXT("/phonetwin/exhibition")).Int(Phase).Float(Secs).Int(bFocus ? ExhFocus : -1)
+			.Str(bFocus ? Objects[ExhObjs[ExhFocus].Obj].Name : FString()).Float(bFocus ? ExhObjs[ExhFocus].Dust.EverShare() : 0.f).Encode());
+	}
+	if (!bPhoneIn && bEspFromOsc && !bPhoneStandIn)   // UWB gateway quality: residual m, anchors used, fresh (the Apeficiation gateway sends none -> -1 0 0)
 	{
 		const bool bFresh = Now - UwbQualityTime < 2.0;
 		SendBytes(OscAddress, OscPort, FOscMessage(TEXT("/phonetwin/uwb")).Float(bFresh ? (float)UwbResidual : -1.f).Int(bFresh ? UwbAnchors : 0).Int(bFresh ? 1 : 0).Encode());
@@ -687,7 +781,7 @@ void APhoneTwinScanActor::SendWeb()
 	// the web viewer listens on the relay as "viewer"; one PTU1 line shows the audience whichever device drives it
 	if (!Relay.IsValid() || !Relay->IsConnected() || (!bTracking && !bWebValid)) return;
 	bWebValid = bTracking;
-	Relay->Send(PhoneTwin::MakePTU(++WebSeq, bTracking, Source == EPhoneTwinSource::Phone ? TEXT("phone") : TEXT("esp32"), TrackerRoomM(), -TrackerRot.Yaw, ObjectId, DistanceCm, Intensity, LoadedScanId));
+	Relay->Send(PhoneTwin::MakePTU(++WebSeq, bTracking, ActiveSource() == EPhoneTwinSource::Phone ? TEXT("phone") : TEXT("esp32"), TrackerRoomM(), -TrackerRot.Yaw, ObjectId, DistanceCm, Intensity, LoadedScanId));
 }
 
 void APhoneTwinScanActor::SendHaptics()
@@ -695,7 +789,7 @@ void APhoneTwinScanActor::SendHaptics()
 	const FString Line = PhoneTwin::MakePTH(++SendSeq, bTracking, Intensity, bContact, ObjectId, DistanceCm < 0 ? 1e9 : DistanceCm);
 	const FString EspIp = !EspAddress.IsEmpty() ? EspAddress : Esp.Address;
 	if (Source == EPhoneTwinSource::Esp32 || bAlwaysVibrateEsp) SendTo(EspIp, EspHapticPort, Line);
-	if (Source == EPhoneTwinSource::Phone || bAlwaysVibratePhone) SendTo(Phone.Address, PhoneHapticPort, Line);
+	if (Source == EPhoneTwinSource::Phone || bAlwaysVibratePhone || bPhoneStandIn) SendTo(Phone.Address, PhoneHapticPort, Line);
 	// relay: one line reaches every phone/ESP32 in the room
 	if (Relay.IsValid() && Relay->IsConnected()) Relay->Send(Line);
 }
@@ -720,12 +814,14 @@ void APhoneTwinScanActor::Tick(float DeltaSeconds)
 	if (!bRuntimeStarted)   // the start screen is up: the scan is shown, nothing listens or sends yet
 	{
 		TickLight(DeltaSeconds);
-		UpdateOverview(DeltaSeconds);
+		if (bExhibitionMode) TickExhibition(DeltaSeconds); else UpdateOverview(DeltaSeconds);
 		if (bHideLevelGeometry && (HideTimer += DeltaSeconds) > 1.0) { HideTimer = 0; HideOthers(); }
 		return;
 	}
 	Receive();
 	ReceiveUwbOsc();
+	ReceiveTdOsc();
+	if ((TdRateTimer += DeltaSeconds) >= 1.0) { TdRate = TdRateCount / TdRateTimer; TdTagRate = TdTagCount / TdRateTimer; TdRateCount = TdTagCount = 0; TdRateTimer = 0; }
 	TickRelay(DeltaSeconds);
 	HandleKeys();
 	UpdateTracker();
@@ -733,8 +829,8 @@ void APhoneTwinScanActor::Tick(float DeltaSeconds)
 	UpdateSounds();
 	TickCollisionFile(DeltaSeconds);
 	TickLight(DeltaSeconds);
-	UpdateOverview(DeltaSeconds);
-	if (bDrawDebug) DrawDebug();
+	if (bExhibitionMode) TickExhibition(DeltaSeconds); else UpdateOverview(DeltaSeconds);
+	if (bDrawDebug && !bExhibitionMode) DrawDebug();
 
 	if (bHideLevelGeometry && (HideTimer += DeltaSeconds) > 1.0) { HideTimer = 0; HideOthers(); }   // e.g. the character the game mode spawns
 	SendAccum += DeltaSeconds;
@@ -764,9 +860,14 @@ bool APhoneTwinScanActor::IsStarted() const
 
 void APhoneTwinScanActor::UpdateTracker()
 {
-	bTracking = IsSourceAlive(Source) && IsStarted();
+	// the UWB tag is the input but silent (not connected, gateway off, TouchDesigner closed): the phone's position stands in
+	const bool bWasStandIn = bPhoneStandIn;
+	bPhoneStandIn = Source == EPhoneTwinSource::Esp32 && bUwbPhoneFallback && !IsSourceAlive(EPhoneTwinSource::Esp32) && IsSourceAlive(EPhoneTwinSource::Phone);
+	if (bPhoneStandIn != bWasStandIn) UE_LOG(LogPhoneTwin, Log, TEXT("%s"), bPhoneStandIn ? TEXT("UWB tag silent: the phone's position stands in") : TEXT("UWB tag back (or phone gone): the tag moves the visitor"));
+	const EPhoneTwinSource Use = ActiveSource();
+	bTracking = IsSourceAlive(Use) && IsStarted();
 	if (!bTracking) return;
-	if (Source == EPhoneTwinSource::Phone)
+	if (Use == EPhoneTwinSource::Phone)
 	{
 		TrackerPos = Frame.Point(PhonePose.P);
 		const FVector F = Frame.Dir(PhonePose.F), U = Frame.Dir(PhonePose.U);
@@ -1085,6 +1186,13 @@ void APhoneTwinScanActor::HandleKeys()
 	if (PC->WasInputKeyJustPressed(EKeys::K)) SetLightUp(!bLightUp);
 	if (PC->WasInputKeyJustPressed(EKeys::L)) SetLook((EPhoneTwinLook)(((uint8)Look + 1) % 4));
 	if (PC->WasInputKeyJustPressed(EKeys::B)) bShowCollisions = !bShowCollisions;
+	if (PC->WasInputKeyJustPressed(EKeys::P)) SetExhibition(!bExhibitionMode);
+	if (PC->WasInputKeyJustPressed(EKeys::U) && bExhibitionMode)
+	{
+		bExhHud = !bExhHud;
+		if (Hud.IsValid()) Hud->SetVisibility(bExhHud ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::R) && bExhibitionMode) ExhShowReview(ExhPhase != EExhPhase::Review);
 	if (PC->WasInputKeyJustPressed(EKeys::Seven)) MarkUwb(0);
 	if (PC->WasInputKeyJustPressed(EKeys::Eight)) MarkUwb(1);
 	if (PC->WasInputKeyJustPressed(EKeys::Nine)) MarkUwb(-1);
@@ -1328,6 +1436,7 @@ void APhoneTwinScanActor::ApplyLook()
 		S.bOverride_BloomThreshold = true; S.BloomThreshold = .9f;
 		S.bOverride_VignetteIntensity = true; S.VignetteIntensity = .55f;
 	}
+	ExhApplyPostProcess();
 }
 
 void APhoneTwinScanActor::ShowMouse(bool bShow)
@@ -1359,8 +1468,13 @@ FString APhoneTwinScanActor::HudText() const
 		return FString::Printf(TEXT("%s: %s · %s · %.0f ms 전%s"), Name, *L.Address, Age < LinkTimeout(L) ? (bValid ? TEXT("추적 중") : TEXT("정렬/추적 대기")) : TEXT("끊김"),
 			Age * 1000.0, Age > 5 ? TEXT(" (오래됨)") : TEXT(""));
 	};
-	FString S = FString::Printf(TEXT("입력: %s\n%s\n%s"), *SourceText(Source), *Link(Phone, PhonePose.bValid, TEXT("휴대폰")), *Link(Esp, EspPose.bValid, bEspFromOsc ? TEXT("UWB 태그 (Pi OSC)") : TEXT("UWB 태그")));
+	FString S = FString::Printf(TEXT("입력: %s\n%s\n%s"), *InputText(), *Link(Phone, PhonePose.bValid, TEXT("휴대폰")), *Link(Esp, EspPose.bValid, bEspFromOsc ? TEXT("UWB 태그 (Pi OSC)") : TEXT("UWB 태그")));
 	if (Esp.Packets == 0 && UwbSocket) S += FString::Printf(TEXT(" · OSC %d %s 대기"), UwbOscPort, *UwbOscAddress);
+	if (Esp.Packets == 0 && UwbRoute == EPhoneTwinUwbRoute::TouchDesigner) S += FString::Printf(TEXT(" · TouchDesigner 경유 대기 (TD의 uwb_in :%d → 언리얼 :%d)"), UwbOscPort, TdInPort);
+	if (TdSocket) S += FString::Printf(TEXT("\nTouchDesigner → 언리얼 :%d · %s"), TdInPort, Now - TdLastTime < 1.5 ? *FString::Printf(TEXT("수신 중 %.0f/s%s"), TdRate, TdTagRate > 0 ? *FString::Printf(TEXT(" · UWB %.0f Hz"), TdTagRate) : TEXT("")) : TEXT("신호 없음"));
+	if (UwbRoute == EPhoneTwinUwbRoute::Direct && Now - TdTagTime < 2.0) S += TEXT("\n⚠ TouchDesigner도 UWB를 받아 넘기고 있습니다 — 시작 화면에서 'TouchDesigner 경유'를 고르거나 TD의 Uwbin을 끄세요");
+	if (bPhoneStandIn) S += TEXT("\n⚑ UWB 신호 없음 → 휴대폰 위치로 대체 중");
+	if (bExhibitionMode) S += TEXT("\n전시 모드: ") + ExhStatus;
 	if (bEspFromOsc && UwbAnchors > 0) S += FString::Printf(TEXT(" · 앵커 %d개 · 오차 %.0f cm"), UwbAnchors, UwbResidual * 100.0);
 	if (Now - EspAckTime < 1.5) S += TEXT(" · 진동 응답 OK");
 	if (bEspFromOsc)
@@ -1530,6 +1644,7 @@ void APhoneTwinScanActor::RebuildObjects()
 	CollisionStatus = bFile ? FString::Printf(TEXT("실제 형태 %d개 · 소리 지정 %d개 [B 보기]"), Objects.Num(), WithSound)
 		: FString::Printf(TEXT("구 모양 %d개 (콜리전_편집기.bat을 실행하면 실제 형태가 만들어집니다)"), Objects.Num());
 	UE_LOG(LogPhoneTwin, Log, TEXT("collisions of %s: %s"), *LoadedScanId, *CollisionStatus);
+	if (bExhibitionMode) BuildExhibition();   // the solid objects follow the shapes (also when the editor saves while playing)
 }
 
 void APhoneTwinScanActor::TickCollisionFile(float DeltaSeconds)

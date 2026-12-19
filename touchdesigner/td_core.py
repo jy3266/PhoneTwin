@@ -14,6 +14,10 @@
 #   /phonetwin/look     mode on name                            (1 s: Unreal light look 0 예전 빛 1 기억 2 물결 3 별빛, K on/off)
 #   /phonetwin/marks    ax ay bx by source                      (1 s: floor marks A·B, room frame m; source 0 none 1 scan 2 phone)
 #   /phonetwin/shape    index x0 y0 x1 y1 real                  (1 s: an object's floor footprint, room frame m; real 1 = collision shape)
+#   /phonetwin/exhibition phase seconds focusIndex focusName uncovered   (exhibition mode: 0 waiting 1 visiting 2 review)
+# UWB in (uwb_in DAT on Uwbport, when Uwbin is on = the "TouchDesigner route"; Unreal then does not listen on that port)
+#   /tag/position x y z (cm, the gateway's frame) · /tag/heading yaw · /tag/quality residual anchors valid
+#   -> shown in the monitor / signals, and passed on unchanged (Uwbsmooth > 0: smoothed) to Unreal at Outhost:Outport
 # Out (to Outhost:Outport, at Outrate Hz)
 #   /td/state      active live sim objectCount
 #   /td/audience   x y z speed headingDeg
@@ -26,6 +30,9 @@
 #   /td/input      source name                                  (who drives the audience: 휴대폰 / UWB 태그 / ESP32)
 #   /td/look       mode on name                                 (Unreal's light look, so lights can follow it)
 #   /td/marks      ax ay bx by source                           (floor marks A·B)
+#   /td/uwb        x y z rateHz ageS fresh                      (the UWB tag as TouchDesigner received it, cm; shown by Unreal's exhibition overlay)
+#   /td/uwbpeer    ip                                           (1 s: the gateway's address, so Unreal can send the vibration back to it)
+#   /tag/position · /tag/heading · /tag/quality                 (passed on as they arrive, TouchDesigner route)
 # Light trail: the 'light_trail' Script TOP keeps a glowing trace of where the audience walked (fades over Trailfade s).
 import math
 
@@ -49,7 +56,9 @@ def reset():
 	         near_id=-1, near_cm=-1.0, near_int=0.0, near_contact=0, near_name='',
 	         objects={}, vel=[0.0, 0.0, 0.0], speed=0.0, accel=0.0, prev=None, prevAt=0.0,
 	         trail=[], sendAcc=0.0, lastTick=None, view=None, glow=None, lastPx=None, flashes=[], touches=[], simNear={},
-	         input_name='', input_age=-1.0, uwb=[-1.0, 0, 0], look=[2, 1, ''], marks=[0.0, 0.0, 0.0, 0.0, 0], shapes={})
+	         input_name='', input_age=-1.0, uwb=[-1.0, 0, 0], look=[2, 1, ''], marks=[0.0, 0.0, 0.0, 0.0, 0], shapes={},
+	         exh=[-1, 0.0, -1, '', 0.0], peerAt=0.0,
+	         uwb_in=(S or {}).get('uwb_in') or dict(pos=[0.0, 0.0, 0.0], heading=None, quality=None, at=-1e9, count=0, rate=0.0, rateAt=0.0, rateN=0, peer='', fwd=0, smooth=None))
 
 
 def source_name():
@@ -121,8 +130,58 @@ def handle(address, args, fromSim=False):
 			strength = float(a[3]) if len(a) > 3 else 1.0
 			S['flashes'].append(dict(x=S['pos'][0], y=S['pos'][1], at=now, s=strength))
 			S['touches'].append([int(a[0]), int(a[1]), str(a[2]) if len(a) > 2 else '', strength])
+		elif address == '/phonetwin/exhibition':
+			S['exh'] = [int(a[0]), float(a[1]), int(a[2]), str(a[3]) if len(a) > 3 else '', float(a[4]) if len(a) > 4 else 0.0]
 	except (IndexError, ValueError, TypeError):
 		pass
+
+
+def handle_uwb(address, args, peer=None):
+	"""The UWB gateway's OSC, received by TouchDesigner itself (uwb_in DAT, port Uwbport): kept for the monitor and the
+	signals, and passed straight on to Unreal (osc_out = Outhost:Outport, Unreal's TdInPort) — the TouchDesigner route.
+	Addresses and units stay the gateway's (/tag/position in cm), so Unreal treats them exactly like the direct route."""
+	if S is None:
+		reset()
+	u = S['uwb_in']
+	now = absTime.seconds
+	a = list(args)
+	if peer is not None:
+		try:
+			u['peer'] = str(peer.address)
+		except Exception:
+			pass
+	try:
+		if address == '/tag/position' and len(a) >= 3:
+			p = [float(a[0]), float(a[1]), float(a[2])]
+			sm = _par('Uwbsmooth', 0.0)
+			if sm > 0 and u['smooth'] is not None and now - u['at'] < 0.5:
+				al = 1.0 - math.exp(-(now - u['at']) / sm)
+				p = [u['smooth'][k] + al * (p[k] - u['smooth'][k]) for k in range(3)]
+			u['smooth'] = p
+			u['pos'], u['at'] = p, now
+			u['count'] += 1
+			u['rateN'] += 1
+			if now - u['rateAt'] >= 1.0:
+				u['rate'] = u['rateN'] / max(1e-3, now - u['rateAt'])
+				u['rateN'], u['rateAt'] = 0, now
+			a = p + a[3:]
+		elif address == '/tag/heading' and a:
+			u['heading'] = float(a[0])
+		elif address == '/tag/quality' and a:
+			u['quality'] = [float(x) for x in a[:3]]
+		else:
+			return
+	except (ValueError, TypeError):
+		return
+	if _par('Uwbforward', 1.0) > 0:
+		out = op('osc_out')
+		if out is not None:
+			out.sendOSC(address, a)
+			u['fwd'] += 1
+
+
+def uwb_live():
+	return S is not None and absTime.seconds - S['uwb_in']['at'] < 1.0
 
 
 def _on_pos(now):
@@ -246,6 +305,12 @@ def signals():
 	sig['marks_source'] = S['marks'][4]
 	sig['uwb_residual'] = S['uwb'][0]
 	sig['input_age'] = S['input_age']
+	u = S['uwb_in']
+	sig['uwb_live'] = 1 if uwb_live() else 0
+	sig['uwb_x'], sig['uwb_y'], sig['uwb_z'] = u['pos']
+	sig['uwb_rate'] = u['rate'] if uwb_live() else 0.0
+	sig['exh_phase'] = S['exh'][0]
+	sig['exh_seconds'] = S['exh'][1]
 	sig['moving'] = 1 if S['active'] and S['speed'] > 0.15 else 0
 	sig['haptic'] = S['near_int'] if S['active'] else 0.0
 	sig['contact'] = S['near_contact'] if S['active'] else 0
@@ -274,7 +339,10 @@ def _tables():
 		        ['x_m', '%.3f' % S['pos'][0]], ['y_m', '%.3f' % S['pos'][1]], ['z_m', '%.3f' % S['pos'][2]],
 		        ['heading_deg', '%.1f' % S['yaw']], ['speed_mps', '%.3f' % S['speed']],
 		        ['nearest_id', S['near_id']], ['nearest_name', S['near_name']], ['nearest_cm', '%.1f' % S['near_cm']],
-		        ['haptic', '%.3f' % S['near_int']], ['contact', S['near_contact']], ['osc_messages', S['msgs']]]
+		        ['haptic', '%.3f' % S['near_int']], ['contact', S['near_contact']], ['osc_messages', S['msgs']],
+		        ['uwb_in', ('%.1f %.1f %.1f cm · %.0f Hz' % (S['uwb_in']['pos'][0], S['uwb_in']['pos'][1], S['uwb_in']['pos'][2], S['uwb_in']['rate'])) if uwb_live() else '-'],
+		        ['uwb_forwarded', S['uwb_in']['fwd']], ['uwb_peer', S['uwb_in']['peer']],
+		        ['exhibition', ('%d · %.0f s · %s' % (S['exh'][0], S['exh'][1], S['exh'][3])) if S['exh'][0] >= 0 else '-']]
 		t.clear()
 		for r in rows:
 			t.appendRow(r)
@@ -301,6 +369,20 @@ def _monitor():
 	if S['uwb'][2]:
 		extra += '  ·  UWB 잔차 %.2f m, 앵커 %d' % (S['uwb'][0], S['uwb'][1])
 	lines.append(extra)
+	# the UWB tag through TouchDesigner (Uwbin): what arrives and that it goes on to Unreal
+	u = S['uwb_in']
+	if not c.par.Uwbin.eval():
+		lines.append('UWB: TD가 받지 않음 (Uwbin 꺼짐 — 라즈베리파이 → 언리얼 직접)')
+	elif uwb_live():
+		lines.append('UWB :%d (%.1f, %.1f, %.1f) cm · %.0f Hz · %s → 언리얼 %s:%d%s' % (
+			int(c.par.Uwbport.eval()), u['pos'][0], u['pos'][1], u['pos'][2], u['rate'], u['peer'] or '?',
+			c.par.Outhost.eval(), int(c.par.Outport.eval()), '' if c.par.Uwbforward.eval() else ' (넘기기 꺼짐)'))
+	else:
+		lines.append('UWB :%d 대기 (게이트웨이 → TD → 언리얼 :%d)%s' % (
+			int(c.par.Uwbport.eval()), int(c.par.Outport.eval()), (' · 마지막 %.0f초 전' % (absTime.seconds - u['at'])) if u['count'] else ''))
+	if S['exh'][0] >= 0:
+		ph = ['관객 기다리는 중', '체험 중', '지난 체험'][max(0, min(2, S['exh'][0]))]
+		lines.append('전시 모드: %s · %.0f초%s' % (ph, S['exh'][1], ('  ·  ZOOM %s (먼지 걷힘 %.0f%%)' % (S['exh'][3], S['exh'][4] * 100)) if S['exh'][2] >= 0 else ''))
 	if not S['active']:
 		lines.append('대기 중 (%s) — 휴대폰에서 "걷기 테스트 시작"을 누르면 시작합니다' % source_name())
 	else:
@@ -332,6 +414,13 @@ def _send():
 	send('/td/input', [S['source'], source_name()])
 	send('/td/look', [S['look'][0], S['look'][1], S['look'][2]])
 	send('/td/marks', list(S['marks']))
+	u = S['uwb_in']
+	if u['count']:
+		age = absTime.seconds - u['at']
+		send('/td/uwb', [u['pos'][0], u['pos'][1], u['pos'][2], u['rate'] if age < 1.0 else 0.0, age, 1 if age < 1.0 else 0])
+		if u['peer'] and absTime.seconds - S['peerAt'] > 1.0:
+			S['peerAt'] = absTime.seconds
+			send('/td/uwbpeer', [u['peer']])
 	if not act:
 		return
 	p, v = S['pos'], S['vel']

@@ -25,11 +25,11 @@ if (-not $SkipMaterial) {
 	$saved = $false
 	for ($i = 0; $i -lt 600 -and -not $p.HasExited; $i++) {
 		Start-Sleep -Seconds 1
-		if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -gt $t0 -and (Select-String -Path $log -Pattern 'immersive material saved' -Quiet)) { $saved = $true; break }
+		if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -gt $t0 -and (Select-String -Path $log -Pattern 'immersive material saved' -Quiet) -and (Select-String -Path $log -Pattern 'exhibition materials saved' -Quiet)) { $saved = $true; break }
 	}
 	if (-not $p.HasExited) { Start-Sleep -Seconds 2; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-	if (-not $saved) { throw 'PhoneTwin.SaveMaterial did not report "saved" (see Saved\Logs\ARKO_PROJECT.log)' }
-	Write-Host 'material saved: /Game/PhoneTwinRuntime/M_PhoneTwinImmersive'
+	if (-not $saved) { throw 'PhoneTwin.SaveMaterial did not report "saved" for all materials (see Saved\Logs\ARKO_PROJECT.log)' }
+	Write-Host 'materials saved: /Game/PhoneTwinRuntime/M_PhoneTwinImmersive, M_PhoneTwinExhSurface, M_PhoneTwinExhDust'
 }
 
 $unused = [Math]::Max(0, [Environment]::ProcessorCount - $ShaderWorkers)
@@ -53,11 +53,16 @@ Run:  ARKO_PROJECT.exe   (first time: if Windows asks, allow network access for 
    TouchDesigner OSC address and port, UWB gateway port, vibration device IP, full screen.
    Press [시작]. The values are kept in %LOCALAPPDATA%\ARKO_PROJECT\Saved\PhoneTwinSetup.json
    (delete that file to start from the defaults again).
-2. While running: F6 opens the start screen again. Other keys are listed on the HUD (1/2 input, V view, L look, ...).
+   Mode: basic (point cloud) or exhibition (dark room, dust, the visitor as a light, solid objects under dust).
+   UWB route: through TouchDesigner (TD listens on the UWB port and passes it to Unreal's TD port 7001) or OSC direct.
+   With "UWB silent -> phone" on, the phone's position moves the visitor while the UWB tag sends nothing.
+2. While running: F6 opens the start screen again. P switches exhibition mode, R shows the last visit, U the info panel.
+   Other keys are listed on the HUD (1/2 input, V view, L look, ...). Visits are saved in
+   %LOCALAPPDATA%\ARKO_PROJECT\Saved\PhoneTwinExhibition\visit_*.json (seconds, objects touched, dust uncovered, the walk).
 3. Scans live in ARKO_PROJECT\PhoneTwinScans (new ones from GitHub are downloaded there while running).
    Collisions and sounds edited with the collision editor go to PhoneTwinScans\collisions and \sounds:
    copy those folders here after editing on the development PC.
-4. Ports: UDP 7777 (phone), 8000 (UWB gateway OSC) in; 4210 / 4211 vibration and 7000 TouchDesigner out.
+4. Ports: UDP 7777 (phone), 8000 (UWB gateway OSC, direct route), 7001 (from TouchDesigner) in; 4210 / 4211 vibration and 7000 TouchDesigner out.
 Do not share this folder publicly: it contains the relay key.
 '@
 Set-Content -Path (Join-Path $Out 'Windows\README_PhoneTwin.txt') -Value $readme -Encoding UTF8

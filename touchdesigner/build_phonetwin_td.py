@@ -57,6 +57,13 @@ def onReceiveOSC(dat, rowIndex, message, byteData, timeStamp, address, args, pee
 	return
 '''
 
+UWB_IN_CB = '''# 라즈베리파이 UWB 게이트웨이의 OSC(/tag/position x y z cm ...) 한 줄마다 -> phonetwin_core.handle_uwb()
+# 값을 표·모니터에 보여 주고, 그대로 언리얼(Outhost:Outport = 언리얼 TdInPort)로 넘깁니다 (TouchDesigner 경유).
+def onReceiveOSC(dat, rowIndex, message, byteData, timeStamp, address, args, peer):
+	op('phonetwin_core').module.handle_uwb(address, args, peer)
+	return
+'''
+
 FRAME_EXEC = '''# 매 프레임: 시뮬레이터, 근접도, 표, 신호 CHOP, 지도, OSC 송신
 def onStart():
 	op('phonetwin_core').module.reset()
@@ -92,7 +99,13 @@ README = '''PHONE TWIN · TouchDesigner (OSC 입·출력)
 
 [흐름]
  휴대폰(ARCore) / ESP32(UWB+IMU) → 언리얼 ARKO_PROJECT(거리 계산) → OSC :7000 → 이 TouchDesigner
- → 움직임 신호(속도·방향·사물별 근접도·다가오는 속도) → OSC :7001 (다른 프로그램/장치로)
+ → 움직임 신호(속도·방향·사물별 근접도·다가오는 속도) → OSC :7001 (언리얼이 받아 전시 모드 화면에 보여 줌)
+
+[UWB 태그: TouchDesigner 경유 (기본)]
+ 라즈베리파이 게이트웨이 → 이 PC :8000 → uwb_in (이 TD) → 값을 모니터·표(audience)에 보여 주고
+ → 같은 OSC(/tag/position ...)를 그대로 OSC :7001 → 언리얼 (언리얼 시작 화면 "UWB를 받는 길: TouchDesigner 경유")
+ TD 없이 바로 받으려면: 이 TD의 Uwbin을 끄고, 언리얼 시작 화면에서 "OSC 직접"을 고르세요 (두 프로그램이 같은 8000을 열면 안 됨).
+ UWB 신호가 없으면 언리얼은 휴대폰 위치로 대체합니다 (시작 화면 체크).
 
 [쓰는 법]
  1. 이 파일을 열고, 언리얼에서 Play. (언리얼 Details > Phone Twin|OSC: Send Osc 켬, 127.0.0.1:7000)
@@ -118,6 +131,9 @@ README = '''PHONE TWIN · TouchDesigner (OSC 입·출력)
  /td/object/<i> proximity(0~1) floorCm approach(cm/s, 다가오면 +) id name
  /td/proximity  모든 사물의 proximity (index 순서)
  /td/touch      index id name strength   (관객이 사물에 닿은 순간)
+ /td/uwb        x y z(cm) rateHz ageS fresh   (TD가 받은 UWB 태그)
+ /td/uwbpeer    게이트웨이 IP   (언리얼이 진동 PTH1을 돌려보낼 곳)
+ /tag/position · /tag/heading · /tag/quality   (받은 그대로 넘김)
 
 [빛 흔적]
  trail_out TOP = 관객이 걸어온 길이 빛으로 남는 영상(검은 배경). 프로젝터·화면에 그대로 내보내면 됩니다.
@@ -160,6 +176,10 @@ def build():
 	par('Float', 'Trailfade', '빛 흔적: 반으로 어두워지는 시간 (초)', 6.0, normMin=0.5, normMax=60, min=0.2, clampMin=True)
 	par('Float', 'Trailwidth', '빛 흔적: 굵기 (cm)', 14.0, normMin=2, normMax=60, min=1, clampMin=True)
 	par('Float', 'Trailglow', '빛 흔적: 밝기', 1.0, normMin=0, normMax=3, min=0, clampMin=True)
+	par('Toggle', 'Uwbin', 'UWB 받기 (라즈베리파이 → TD → 언리얼)', True)
+	par('Int', 'Uwbport', 'UWB 입력 포트 (게이트웨이 → TD)', 8000)
+	par('Toggle', 'Uwbforward', '받은 UWB를 언리얼로 넘기기 (Outhost:Outport)', True)
+	par('Float', 'Uwbsmooth', 'UWB 부드럽게 (초, 0 = 그대로)', 0.0, normMin=0, normMax=0.5, min=0, clampMin=True)
 
 	core_text = open(CORE, encoding='utf-8').read()
 
@@ -170,6 +190,12 @@ def build():
 	setp(osc_in, 'port', 'parent().par.Inport', expr=True)
 	setp(osc_in, 'maxlines', 30)
 	callbacks_for(root, osc_in, OSC_IN_CB, -600, -60)
+
+	uwb_in = make(root, oscinDAT, 'uwb_in', -800, 100)
+	setp(uwb_in, 'port', 'parent().par.Uwbport', expr=True)
+	setp(uwb_in, 'active', 'parent().par.Uwbin', expr=True)
+	setp(uwb_in, 'maxlines', 30)
+	callbacks_for(root, uwb_in, UWB_IN_CB, -800, -60)
 
 	fx = make(root, executeDAT, 'frame_exec', -400, 100, FRAME_EXEC)
 	setp(fx, 'start', True)
@@ -193,12 +219,12 @@ def build():
 	setp(sv, 'resolutionh', 512)
 	setp(sv, 'outputresolution', 'custom')
 	setp(sv, 'font', 'Malgun Gothic')
-	setp(sv, 'fontsizex', 17)
+	setp(sv, 'fontsizex', 15)
 	setp(sv, 'alignx', 'left')
 	setp(sv, 'aligny', 'top')
-	setp(sv, 'bgcolorr', 0.035)
-	setp(sv, 'bgcolorg', 0.05)
-	setp(sv, 'bgcolorb', 0.075)
+	setp(sv, 'bgcolorr', 0.0)
+	setp(sv, 'bgcolorg', 0.0)
+	setp(sv, 'bgcolorb', 0.0)
 	setp(sv, 'bgalpha', 1)
 	setp(sv, 'positionx', 16)
 	setp(sv, 'positiony', -16)
@@ -235,11 +261,11 @@ def build():
 
 	out1.viewer = True
 	mp.viewer = True
-	for o in (core, osc_in, fx):
+	for o in (core, osc_in, uwb_in, fx):
 		o.viewer = False
 
 	# record parameter names so a wrong name above shows up in the log
-	for o in (osc_in, osc_out, fx, sig, mp, sv, lay, lt, blur, glow, ml):
+	for o in (osc_in, uwb_in, osc_out, fx, sig, mp, sv, lay, lt, blur, glow, ml):
 		log('PARS', o.path, o.OPType, ' '.join(p.name for p in o.pars()))
 	for o in root.children:
 		log('OP', o.path, o.OPType, 'errors=' + repr(o.errors()), 'warnings=' + repr(o.warnings()))
