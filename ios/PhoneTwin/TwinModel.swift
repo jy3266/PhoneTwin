@@ -247,7 +247,7 @@ final class TwinModel: NSObject, ObservableObject, ARSessionDelegate {
                 note = req == 1 ? "현장 A 기록됨" : "현장 B 기록됨"
                 aim = 0
                 DispatchQueue.main.async { [self] in aimTarget = 0 }
-            } else { note = "바닥 평면이 아직 인식되지 않았습니다 · 바닥을 천천히 비춘 뒤 십자선이 초록일 때 기록" }
+            } else { note = "바닥 평면이 아직 인식되지 않았습니다 · 바닥을 천천히 비춘 뒤 십자선이 ⊕ 일 때 기록" }
         }
         let ra = anchorFor(realA, frame)?.transform.position, rb = anchorFor(realB, frame)?.transform.position
 
@@ -809,13 +809,13 @@ final class TwinModel: NSObject, ObservableObject, ARSessionDelegate {
         }
         if aim != 0 { return floorHit ? "바닥 인식됨 · 원을 테이프 지점에 맞추고 기록 버튼을 누르세요" : "바닥을 찾는 중 · 바닥을 비추며 휴대폰을 천천히 움직이세요" }
         if !valid { return cloud == nil ? "스캔 없음 · 설정에서 스캔하거나 스캔 파일을 여세요" : !aligned ? alignText : "추적 대기 중 · 카메라로 주변을 비추세요" }
-        if !walkMode { return "정렬 완료 · 위쪽 '🚶 걷기 테스트 시작'을 누르면 진동·소리·ESP32·언리얼 연동이 시작됩니다" }
+        if !walkMode { return "정렬 완료 · 위쪽 '▶︎ 걷기 테스트 시작'을 누르면 진동·소리·ESP32·언리얼 연동이 시작됩니다" }
         let i = hudIntensity, o = hudObj
         let bar = String(repeating: "█", count: Int((i*12).rounded())) + String(repeating: "·", count: 12 - Int((i*12).rounded()))
         let what = o < 0 ? "" : o == 0 ? " (벽·장애물)" : " (\(objName(o)))"
         let head = hudContact ? "▶ 부딪힘 주의" : hudDeadEnd ? "■ 막다른 곳" : "걷기"
         let ah = hudAhead.isInfinite ? "열림" : String(format: "%.2fm", hudAhead), na = hudNear.isInfinite ? "여유" : String(format: "%.2fm", hudNear)
-        return "🚶 \(head)  앞 \(ah) · 주변 \(na)\(what)\n\(bar) \(String(format: "%3.0f%%", i*100))  \(obstacles == nil ? "장애물 지도 준비 중" : "")"
+        return "● \(head)  앞 \(ah) · 주변 \(na)\(what)\n\(bar) \(String(format: "%3.0f%%", i*100))  \(obstacles == nil ? "장애물 지도 준비 중" : "")"
     }
 
     private func objName(_ id: Int) -> String {

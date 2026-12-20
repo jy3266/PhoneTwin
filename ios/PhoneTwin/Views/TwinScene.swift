@@ -24,13 +24,15 @@ final class TwinScene {
     // AR
     private let twinRoot = SCNNode(), arMarks = SCNNode(), liveRoot = SCNNode()
     private var arCloud: SCNNode?
-    private let ringA = TwinScene.ring(0.08, .green), ringB = TwinScene.ring(0.08, .systemBlue), aimRing = TwinScene.ring(0.12, .green), aimDot = TwinScene.ring(0.03, .white)
+    // black-and-white marks: A = white with two rings, B = grey with one ring
+    static let bGrey = UIColor(white: 0.72, alpha: 1)
+    private let ringA = TwinScene.ring(0.08, .white, double: 0.11), ringB = TwinScene.ring(0.08, TwinScene.bGrey), aimRing = TwinScene.ring(0.12, .white), aimRing2 = TwinScene.ring(0.15, .white), aimDot = TwinScene.ring(0.03, .white)
     private let abLine = SCNNode()
     let dome: SCNNode
     // orbit
     private let orbitRoot = SCNNode(), orbitMarks = SCNNode()
     private var orbitCloud: SCNNode?
-    private let phone = TwinScene.sphere(0.06, .cyan), heading = SCNNode()
+    private let phone = TwinScene.sphere(0.06, UIColor(white: 0.75, alpha: 1)), heading = SCNNode()
     let orbitCamera = SCNNode()
     private(set) var orbitTarget = SIMD3<Float>(0, 0, 0)
 
@@ -38,16 +40,16 @@ final class TwinScene {
 
     init() {
         let sphere = SCNSphere(radius: 40)
-        let m = SCNMaterial(); m.diffuse.contents = UIColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 1); m.lightingModel = .constant
+        let m = SCNMaterial(); m.diffuse.contents = UIColor.black; m.lightingModel = .constant
         m.cullMode = .front; m.writesToDepthBuffer = false; m.readsFromDepthBuffer = false
         sphere.materials = [m]
         dome = SCNNode(geometry: sphere); dome.renderingOrder = -100; dome.isHidden = true
 
         arScene.rootNode.addChildNode(twinRoot); twinRoot.addChildNode(arMarks); twinRoot.isHidden = true
         arScene.rootNode.addChildNode(liveRoot)
-        for n in [ringA, ringB, aimRing, aimDot, abLine] { n.isHidden = true; arScene.rootNode.addChildNode(n) }
+        for n in [ringA, ringB, aimRing, aimRing2, aimDot, abLine] { n.isHidden = true; arScene.rootNode.addChildNode(n) }
 
-        orbitScene.background.contents = UIColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 1)
+        orbitScene.background.contents = UIColor.black
         orbitScene.rootNode.addChildNode(orbitRoot); orbitRoot.addChildNode(orbitMarks)
         orbitRoot.addChildNode(phone); orbitRoot.addChildNode(heading); phone.isHidden = true
         let cam = SCNCamera(); cam.zNear = 0.05; cam.zFar = 1000; cam.fieldOfView = 60
@@ -59,8 +61,10 @@ final class TwinScene {
     static func material(_ c: UIColor) -> SCNMaterial {
         let m = SCNMaterial(); m.diffuse.contents = c; m.lightingModel = .constant; return m
     }
-    static func ring(_ r: CGFloat, _ c: UIColor) -> SCNNode {
-        let t = SCNTorus(ringRadius: r, pipeRadius: 0.004); t.materials = [material(c)]; return SCNNode(geometry: t)
+    static func ring(_ r: CGFloat, _ c: UIColor, double r2: CGFloat = 0) -> SCNNode {
+        let t = SCNTorus(ringRadius: r, pipeRadius: 0.004); t.materials = [material(c)]; let n = SCNNode(geometry: t)
+        if r2 > 0 { n.addChildNode(ring(r2, c)) }
+        return n
     }
     static func sphere(_ r: CGFloat, _ c: UIColor, alpha: CGFloat = 1) -> SCNNode {
         let s = SCNSphere(radius: r); s.segmentCount = 16
@@ -77,7 +81,7 @@ final class TwinScene {
     }
     static func label(_ text: String) -> SCNNode {
         let t = SCNText(string: text, extrusionDepth: 0); t.font = UIFont.systemFont(ofSize: 1, weight: .semibold); t.flatness = 0.05
-        t.materials = [material(UIColor(red: 0.65, green: 0.95, blue: 0.99, alpha: 1))]
+        t.materials = [material(.white)]
         let n = SCNNode(geometry: t)
         let (lo, hi) = t.boundingBox
         n.pivot = SCNMatrix4MakeTranslation((lo.x + hi.x)/2, lo.y, 0)
@@ -136,22 +140,22 @@ final class TwinScene {
         place(ringA, s.realA); place(ringB, s.realB)
         if let a = s.realA, let b = s.realB { TwinScene.line(a + SIMD3(0, 0.005, 0), b + SIMD3(0, 0.005, 0), .white, into: abLine) } else { abLine.isHidden = true }
         if let t = s.aim {
-            (aimRing.geometry as? SCNTorus)?.materials = [TwinScene.material(s.aimIsA ? .green : .systemBlue)]
-            place(aimRing, t); place(aimDot, t)
-        } else { aimRing.isHidden = true; aimDot.isHidden = true }
+            (aimRing.geometry as? SCNTorus)?.materials = [TwinScene.material(s.aimIsA ? .white : TwinScene.bGrey)]
+            place(aimRing, t); place(aimDot, t); place(aimRing2, s.aimIsA ? t : nil)
+        } else { aimRing.isHidden = true; aimRing2.isHidden = true; aimDot.isHidden = true }
         // markers in the scan frame (rebuilt only when they change)
         let key = (s.ai, s.placed, s.scanA, s.scanB, s.hot)
         if lastMarks == nil || lastMarks!.0 != key.0 || lastMarks!.1 != key.1 || lastMarks!.2 != key.2 || lastMarks!.3 != key.3 || lastMarks!.4 != key.4 {
             lastMarks = key
             for root in [arMarks, orbitMarks] {
                 root.childNodes.forEach { $0.removeFromParentNode() }
-                if let a = s.scanA { let n = TwinScene.sphere(0.05, .green); n.simdPosition = a; root.addChildNode(n) }
-                if let b = s.scanB { let n = TwinScene.sphere(0.05, .systemBlue); n.simdPosition = b; root.addChildNode(n) }
-                for o in s.placed { guard let c = ScanData.vec(o.c) else { continue }; let n = TwinScene.sphere(CGFloat(o.r), .orange, alpha: 0.5); n.simdPosition = c; root.addChildNode(n) }
+                if let a = s.scanA { let n = TwinScene.sphere(0.05, .white); n.simdPosition = a; root.addChildNode(n) }
+                if let b = s.scanB { let n = TwinScene.sphere(0.035, TwinScene.bGrey); n.simdPosition = b; root.addChildNode(n) }
+                for o in s.placed { guard let c = ScanData.vec(o.c) else { continue }; let n = TwinScene.sphere(CGFloat(o.r), UIColor(white: 0.7, alpha: 1), alpha: 0.4); n.simdPosition = c; root.addChildNode(n) }
                 for (i, it) in s.ai.enumerated() {
                     guard let c = ScanData.vec(it.c) else { continue }
                     let hot = s.hot == 100 + i
-                    let n = TwinScene.sphere(CGFloat(it.r), hot ? .systemOrange : .cyan, alpha: 0.35); n.simdPosition = c; root.addChildNode(n)
+                    let n = TwinScene.sphere(CGFloat(it.r), hot ? .white : UIColor(white: 0.55, alpha: 1), alpha: hot ? 0.5 : 0.3); n.simdPosition = c; root.addChildNode(n)
                     let l = TwinScene.label(AiLabels.korean(it.label)); l.simdPosition = c + SIMD3(0, it.r + 0.05, 0); root.addChildNode(l)
                 }
             }
@@ -160,8 +164,8 @@ final class TwinScene {
         if let p = s.camS {
             phone.isHidden = false; phone.simdPosition = p
             let i = CGFloat(s.intensity)
-            (phone.geometry as? SCNSphere)?.materials = [TwinScene.material(UIColor(red: 0.1 + 0.9*i, green: 0.9*(1 - i), blue: 1 - i, alpha: 1))]
-            if let f = s.camFwdS { TwinScene.line(p, f, .cyan, into: heading) }
+            (phone.geometry as? SCNSphere)?.materials = [TwinScene.material(UIColor(white: 0.55 + 0.45*i, alpha: 1))]
+            if let f = s.camFwdS { TwinScene.line(p, f, UIColor(white: 0.75, alpha: 1), into: heading) }
         } else { phone.isHidden = true; heading.isHidden = true }
     }
 

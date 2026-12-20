@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Black-and-white app theme (0.4.8): every system-drawn control (dialogs, check boxes, text fields, scroll bars,
+     status bar) uses only black, white and grey. The point colours of a scan are content and are not themed. -->
+<resources>
+    <style name="PhoneTwin.Mono" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#FF000000</item>
+        <item name="android:colorPrimaryDark">#FF000000</item>
+        <item name="android:colorAccent">#FFFFFFFF</item>
+        <item name="android:colorControlNormal">#FF8A8A8A</item>
+        <item name="android:colorControlActivated">#FFFFFFFF</item>
+        <item name="android:colorControlHighlight">#40FFFFFF</item>
+        <item name="android:colorButtonNormal">#FF000000</item>
+        <item name="android:colorBackground">#FF000000</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#FF000000</item>
+        <item name="android:navigationBarColor">#FF000000</item>
+        <item name="android:textColorPrimary">#FFFFFFFF</item>
+        <item name="android:textColorSecondary">#FFB0B0B0</item>
+        <item name="android:textColorHighlight">#60FFFFFF</item>
+        <item name="android:alertDialogTheme">@style/PhoneTwin.Mono.Dialog</item>
+    </style>
+    <style name="PhoneTwin.Mono.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorPrimary">#FF000000</item>
+        <item name="android:colorAccent">#FFFFFFFF</item>
+        <item name="android:colorControlNormal">#FF8A8A8A</item>
+        <item name="android:colorControlActivated">#FFFFFFFF</item>
+        <item name="android:colorControlHighlight">#40FFFFFF</item>
+        <item name="android:colorBackground">#FF111111</item>
+        <item name="android:textColorPrimary">#FFFFFFFF</item>
+        <item name="android:textColorSecondary">#FFB0B0B0</item>
+    </style>
+</resources>

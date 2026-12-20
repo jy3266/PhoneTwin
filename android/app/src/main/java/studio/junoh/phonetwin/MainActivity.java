@@ -121,8 +121,8 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
     private String pendingSoundLabel = null;
     private File soundDir, beaconFile;
     private volatile Map<String, File> soundFiles = new HashMap<>();
-    private FrameLayout labelLayer; private final TextView[] labelViews = new TextView[16];
-    private final Object labelLock = new Object(); private final float[] labelXY = new float[32]; private final String[] labelTxt = new String[16]; private int labelCount = 0;
+    private FrameLayout labelLayer; private final TextView[] labelViews = new TextView[26];
+    private final Object labelLock = new Object(); private final float[] labelXY = new float[52]; private final String[] labelTxt = new String[26]; private int labelCount = 0;
     private LiveScan live;
     private long lastIntegrate = 0, lastDepthTs = -1, integrateCost = 0;
     private TextView liveInfo;
@@ -167,28 +167,48 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
     private final float[] orbitMVP = new float[16]; private boolean orbitReady = false;
 
     // ---------------------------------------------------------------------------------- UI helpers
+    // The app's own UI is black and white only (0.4.8): black panels, white text and outlines, grey for secondary things.
+    // Only the scan's point colours (content) keep their colour; marks are told apart by shape (A two rings, B one ring).
+    static final int UI_BG = 0xff000000, UI_FG = 0xffffffff, UI_DIM = 0xff8a8a8a;
     private int dp(float v) { return Math.round(v*getResources().getDisplayMetrics().density); }
     private TextView label(String text, int size) {
-        TextView t = new TextView(this); t.setText(text); t.setTextColor(Color.WHITE); t.setTextSize(size); t.setPadding(dp(6), dp(4), dp(6), dp(4)); return t;
+        TextView t = new TextView(this); t.setText(text); t.setTextColor(UI_FG); t.setTextSize(size); t.setPadding(dp(6), dp(4), dp(6), dp(4)); return t;
     }
     private TextView section(String text) {
-        TextView t = label(text, 13); t.setTextColor(0xff7dd3fc); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding(dp(6), dp(14), dp(6), dp(2)); return t;
+        TextView t = label(text, 13); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding(dp(6), dp(14), dp(6), dp(2));
+        t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG); return t;
     }
     private Button button(String text, View.OnClickListener l) {
-        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setTextSize(13); b.setOnClickListener(l); return b;
+        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setTextSize(13); b.setOnClickListener(l);
+        b.setStateListAnimator(null); b.setElevation(0); b.setMinHeight(dp(42)); b.setMinimumHeight(dp(42));
+        setOn(b, false); return b;
     }
+    /** Outlined black button; "on" (selected view, running walk test) = filled white with black text. */
+    private void setOn(Button b, boolean on) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(on ? UI_FG : UI_BG); g.setStroke(dp(1), on ? UI_FG : UI_DIM); g.setCornerRadius(dp(4));
+        android.graphics.drawable.InsetDrawable in = new android.graphics.drawable.InsetDrawable(g, dp(2), dp(3), dp(2), dp(3));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(on ? 0x40000000 : 0x40ffffff), in, null));
+        b.setTextColor(on ? UI_BG : UI_FG);
+        b.setPadding(dp(10), dp(9), dp(10), dp(9));   // setBackground resets padding to the drawable's; two-line labels need room
+    }
+    /** Emoji-capable symbols drawn as plain text (no colour emoji). */
+    static String mono(String s) { return s + "\uFE0E"; }
     private LinearLayout row(View... views) {
         LinearLayout r = new LinearLayout(this);
         for (View v : views) r.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         return r;
     }
     private CheckBox check(String text, boolean on, Consumer<Boolean> c) {
-        CheckBox b = new CheckBox(this); b.setText(text); b.setTextColor(Color.WHITE); b.setChecked(on);
+        CheckBox b = new CheckBox(this); b.setText(text); b.setTextColor(UI_FG); b.setChecked(on);
+        b.setButtonTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{UI_FG, UI_DIM}));
         b.setOnCheckedChangeListener((v, s) -> c.accept(s)); return b;
     }
     private EditText field(String hint, String value) {
         EditText e = new EditText(this); e.setSingleLine(); e.setHint(hint); e.setText(value);
-        e.setTextColor(Color.WHITE); e.setHintTextColor(0xff94a3b8); e.setTextSize(14); return e;
+        e.setTextColor(UI_FG); e.setHintTextColor(UI_DIM); e.setTextSize(14);
+        e.setBackgroundTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{UI_FG, UI_DIM}));
+        e.setHighlightColor(0x60ffffff); return e;
     }
     /** Numeric setting with a caption; applied live while typing when within [min,max]. */
     private LinearLayout number(String caption, String key, float value, float min, float max, Consumer<Float> c) {
@@ -230,7 +250,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         installGestures();
         labelLayer = new FrameLayout(this); root.addView(labelLayer, new FrameLayout.LayoutParams(-1, -1));
         for (int i = 0; i < labelViews.length; i++) {
-            TextView t = label("", 13); t.setBackgroundColor(0xb0003040); t.setTextColor(0xffa5f3fc); t.setVisibility(View.GONE);
+            TextView t = label("", 13); t.setBackgroundColor(0xb0000000); t.setTextColor(UI_FG); t.setVisibility(View.GONE);
             labelViews[i] = t; labelLayer.addView(t, new FrameLayout.LayoutParams(-2, -2));
         }
 
@@ -239,7 +259,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
 
         // top bar
         LinearLayout top = topBar = new LinearLayout(this); top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(dp(10), dp(12), dp(10), dp(6)); top.setBackgroundColor(0xd0101820);
+        top.setPadding(dp(10), dp(12), dp(10), dp(6)); top.setBackgroundColor(0xd8000000);
         top.addView(label("PHONE TWIN v4  ·  스캔 트윈 / 햅틱", 18));
         status = label("AR 시작 중", 12); top.addView(status);
         viewButtons[VIEW_TWIN] = button("1인칭 트윈", v -> setView(VIEW_TWIN));
@@ -252,11 +272,11 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
 
         // bottom: HUD + collapsible panel
         LinearLayout bottom = bottomBar = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setPadding(dp(10), dp(6), dp(10), dp(8)); bottom.setBackgroundColor(0xe6101820);
+        bottom.setPadding(dp(10), dp(6), dp(10), dp(8)); bottom.setBackgroundColor(0xe8000000);
         hud = label("", 14); hud.setTypeface(Typeface.MONOSPACE);
         panelToggle = button("설정 ▼", v -> togglePanel());
         aimBar = new LinearLayout(this); aimBar.setOrientation(LinearLayout.VERTICAL); aimBar.setVisibility(View.GONE);
-        aimText = label("", 14); aimText.setTextColor(0xfffde68a);
+        aimText = label("", 14); aimText.setTypeface(Typeface.DEFAULT_BOLD);
         aimRecord = button("", v -> { if (aimTarget != 0) realRequest = aimTarget; });
         aimBar.addView(aimText); aimBar.addView(row(aimRecord, button("취소", v -> exitAim())));
         bottom.addView(aimBar);
@@ -292,8 +312,8 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         panel.addView(section("1 · 3D 스캔 파일 불러오기 / 내보내기"));
         upAxis = button("", v -> toggleUpAxis());
         panel.addView(row(button("스캔 파일 열기 (PLY/OBJ/XYZ)", v -> openScan()), upAxis));
-        panel.addView(row(button("☁ GitHub에 올린 스캔 불러오기…", v -> chooseGitHubScan())));
-        panel.addView(row(button("☁ 콜리전·소리 새로 받기 (편집기에서 고친 것)", v -> refreshCollisions())));
+        panel.addView(row(button("☁︎ GitHub에 올린 스캔 불러오기…", v -> chooseGitHubScan())));
+        panel.addView(row(button("☁︎ 콜리전·소리 새로 받기 (편집기에서 고친 것)", v -> refreshCollisions())));
         panel.addView(row(button("현재 스캔 내보내기 (PLY 저장·공유)", v -> exportScan())));
         scanInfo = label("스캔 없음", 12); panel.addView(scanInfo);
         twinInfo = label("", 12); panel.addView(twinInfo);
@@ -306,7 +326,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         panel.addView(check("A–B 실측 거리로 스케일 보정 (사진측량 스캔용)", prefs.getBoolean("scale", false), s -> { useScale = s; prefs.edit().putBoolean("scale", s).apply(); alignDirty = true; }));
         useScale = prefs.getBoolean("scale", false);
         alignInfo = label("", 12); panel.addView(alignInfo);
-        panel.addView(label("스캔 A·B는 앱이 스캔 바닥의 넓은 곳에 1m 간격으로 자동으로 정합니다(초록 A, 파랑 B). '현장 A 조준·기록'을 누르면 카메라 화면이 열리고, 바닥에 초록·파란 기둥(스캔 위치를 아는 경우) 또는 오른쪽 위 작은 지도에 A·B 위치가 보입니다. 그 바닥 지점에 십자선을 맞추고 '여기를 A로 기록'을 누르세요. B는 A에서 1m 떨어진 하얀 원 위에 있습니다. 위치를 바꾸고 싶으면 'A 직접 탭'·'B 직접 탭'.", 11));
+        panel.addView(label("스캔 A·B는 앱이 스캔 바닥의 넓은 곳에 1m 간격으로 자동으로 정합니다(A = 흰색 고리 두 개, B = 회색 고리 하나). '현장 A 조준·기록'을 누르면 카메라 화면이 열리고, 바닥에 A·B 기둥(스캔 위치를 아는 경우) 또는 오른쪽 위 작은 지도에 A·B 위치가 보입니다. 그 바닥 지점에 십자선을 맞추고 '여기를 A로 기록'을 누르세요. B는 A에서 1m 떨어진 가는 흰 원 위에 있습니다. 위치를 바꾸고 싶으면 'A 직접 탭'·'B 직접 탭'.", 11));
 
         // 3. walking test
         panel.addView(section("3 · 걷기 테스트 (스캔한 공간을 들고 걸어 보기)"));
@@ -373,7 +393,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         ghToken = field("GitHub 토큰 (github_pat_…)", prefs.getString("gh_token", "")); ghToken.setInputType(129);
         panel.addView(row(ghRepo)); panel.addView(row(ghBranch)); panel.addView(row(ghToken));
         panel.addView(check("스캔 저장 후 자동 업로드", prefs.getBoolean("gh_auto", false), s -> prefs.edit().putBoolean("gh_auto", s).apply()));
-        panel.addView(row(button("현재 스캔 업로드", v -> uploadScan()), button("☁ 올린 스캔 불러오기…", v -> chooseGitHubScan())));
+        panel.addView(row(button("현재 스캔 업로드", v -> uploadScan()), button("☁︎ 올린 스캔 불러오기…", v -> chooseGitHubScan())));
         ghInfo = label("", 12); panel.addView(ghInfo);
         panel.addView(label("업로드하면 웹 뷰어(GitHub Pages)와 언리얼 ARKO_PROJECT가 이 스캔을 자동으로 가져갑니다. 토큰은 GitHub → Settings → Developer settings → Fine-grained tokens에서 이 저장소 하나만 고르고 Contents 권한을 Read and write로 만들어 붙여 넣으세요. 토큰은 이 휴대폰 안에만 저장됩니다.", 11));
 
@@ -498,7 +518,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         if (aimTarget != 0 && v != VIEW_AR) { toastNote("A·B 조준 중에는 카메라 화면을 씁니다 · 취소를 누르면 돌아갑니다"); v = VIEW_AR; }
         if (scanning && v != VIEW_AR) { toastNote("스캔 중에는 AR 화면만 사용합니다 · 완료·저장 또는 취소를 누르세요"); v = VIEW_AR; }
         view = v;
-        for (int i = 0; i < 3; i++) viewButtons[i].setTextColor(i == v ? 0xff38bdf8 : Color.BLACK);
+        for (int i = 0; i < 3; i++) setOn(viewButtons[i], i == v);
         crosshair.setVisibility(v == VIEW_AR ? View.VISIBLE : View.GONE);
     }
     private void togglePanel() { setPanel(panelScroll.getVisibility() != View.VISIBLE); }
@@ -508,13 +528,13 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
     private void enterAim(int which) {
         if (session == null) { toastNote("AR이 실행 중이 아닙니다"); return; }
         aimTarget = which; setPanel(false); setView(VIEW_AR);
-        String m = which == 1 ? "A" : "B", color = which == 1 ? "초록" : "파란";
+        String m = which == 1 ? "A" : "B", look = which == 1 ? "흰색 고리 두 개" : "회색 고리 하나";
         boolean other = which == 1 ? realB != null : realA != null;
         aimText.setText("현장 " + m + " 조준 중 · " + (aligned
-                ? "바닥에 보이는 " + color + " 기둥(스캔 " + m + ") 아래에 십자선을 맞추세요."
-                : "오른쪽 위 스캔 지도의 " + color + " 점(" + m + ")과 같은 실제 바닥 지점에 십자선을 맞추세요.")
-            + (other ? "\n하얀 원 = 다른 점에서 스캔 A–B 거리만큼 떨어진 곳 · " + m + "는 이 원 위에 있습니다." : "")
-            + "\n바닥이 인식되면 십자선이 초록색이 됩니다.");
+                ? "바닥에 보이는 기둥(스캔 " + m + " = " + look + ") 아래에 십자선을 맞추세요."
+                : "오른쪽 위 스캔 지도의 " + (which == 1 ? "흰 큰 점" : "회색 작은 점") + "(" + m + ")과 같은 실제 바닥 지점에 십자선을 맞추세요.")
+            + (other ? "\n가는 흰 원 = 다른 점에서 스캔 A–B 거리만큼 떨어진 곳 · " + m + "는 이 원 위에 있습니다." : "")
+            + "\n바닥이 인식되면 십자선이 + 에서 ⊕ 로 바뀝니다.");
         aimRecord.setText("여기를 " + (which == 1 ? "A" : "B") + "로 기록");
         aimBar.setVisibility(View.VISIBLE);
     }
@@ -796,13 +816,13 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         float[] a, b; int n; StringBuilder objs = new StringBuilder();
         synchronized (data) { a = scanA; b = scanB; n = objects.size(); for (Obj o : objects) objs.append(o.name).append("  "); }
         alignInfo.setText(String.format(Locale.US, "스캔 A %s · 스캔 B %s · 현장 A %s · 현장 B %s\n%s",
-            a != null ? "✔" : "—", b != null ? "✔" : "—", realA != null ? "✔" : "—", realB != null ? "✔" : "—", alignText));
+            a != null ? "●" : "○", b != null ? "●" : "○", realA != null ? "●" : "○", realB != null ? "●" : "○", alignText));
         liveInfo.setText(session == null ? "AR이 실행 중이어야 스캔할 수 있습니다" :
             (depthSupported ? "이 기종: Depth API 지원 → 컬러 고밀도 스캔" : "이 기종: Depth API 미지원 → 특징점 스캔 (점이 성김, 외부 스캔 파일 권장)") +
             (scanning ? String.format(Locale.US, "\n스캔 중 %,d점", liveCount) : ""));
         objectInfo.setText(n == 0 ? "사물 없음 (표면 반응만 사용)" : "사물 " + n + "개: " + objs);
-        walkButton.setText(walkMode ? "■ 걷기 테스트 종료" : "🚶 걷기 테스트 시작");
-        walkButton.setTextColor(walkMode ? 0xffef4444 : Color.BLACK);
+        walkButton.setText(walkMode ? "■ 걷기 테스트 종료" : mono("▶") + " 걷기 테스트 시작");
+        setOn(walkButton, walkMode);
         aiInfo.setText(detector.status + (detector.lastSeen.isEmpty() ? "" : "\n방금 본 것: " + detector.lastSeen) + (sound.status.isEmpty() ? "" : "\n" + sound.status));
         refreshAiList();
         camInfo.setText(camText.isEmpty() ? "카메라 정보는 AR이 시작되면 표시됩니다" : camText);
@@ -896,7 +916,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         if (ab == null) { note = "스캔 바닥이 좁아 A·B를 자동으로 정하지 못했습니다 · 2번에서 'A 직접 탭'·'B 직접 탭'으로 지정하세요"; return false; }
         synchronized (data) { scanA = ab[0]; scanB = ab[1]; }
         saveScanData();
-        note = String.format(Locale.US, "스캔 A = 바닥 정중앙(초록), B = A에서 %.1fm(파랑) · 화살표 A→B가 언리얼의 앞(+X) · 2번에서 현장 A·B를 조준·기록하세요", Alignment.horizontal(ab[0], ab[1]));
+        note = String.format(Locale.US, "스캔 A = 바닥 정중앙(흰 고리 둘), B = A에서 %.1fm(회색 고리 하나) · 화살표 A→B가 언리얼의 앞(+X) · 2번에서 현장 A·B를 조준·기록하세요", Alignment.horizontal(ab[0], ab[1]));
         return true;
     }
 
@@ -991,7 +1011,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
     }
 
     @Override public void onDrawFrame(GL10 gl) {
-        if (scanning) GLES20.glClearColor(0, 0, 0, 1); else GLES20.glClearColor(.02f, .03f, .05f, 1);
+        if (scanning) GLES20.glClearColor(0, 0, 0, 1); else GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         sender.tick();
         if (session == null) { drawOrbit(); uiTick("NO_AR"); return; }
@@ -1009,7 +1029,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
             int req = realRequest;
             if (req != 0) {
                 realRequest = 0;
-                if (hit == null) note = "바닥 평면이 아직 인식되지 않았습니다 · 바닥을 천천히 비춘 뒤 십자선이 초록일 때 기록";
+                if (hit == null) note = "바닥 평면이 아직 인식되지 않았습니다 · 바닥을 천천히 비춘 뒤 십자선이 ⊕ 일 때 기록";
                 else {
                     Anchor a = hit.createAnchor();
                     if (req == 1) { if (realA != null) realA.detach(); realA = a; } else { if (realB != null) realB.detach(); realB = a; }
@@ -1403,7 +1423,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
             a = scanA; b = scanB;
             for (Obj o : objects) {
                 boolean hot = o.id == activeObj;
-                renderer.drawSphere(m, o.x, o.y, o.z, o.r, 1f, hot ? .25f : .85f, hot ? .2f : .1f);
+                float g0 = hot ? 1f : .55f; renderer.drawSphere(m, o.x, o.y, o.z, o.r, g0, g0, g0);
             }
         }
         Collisions tw = twin;
@@ -1414,8 +1434,8 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
                 int k = 0;
                 for (Collisions.Shape s : tw.shapes) {
                     boolean hot = s.id == activeObj;
-                    if (s.preview.length > 0) renderer.drawShape(m, s.preview, s.preview.length, GLES20.GL_POINTS, hot ? 1f : .4f, hot ? .47f : .9f, hot ? .31f : .98f, hot ? px*1.6f : px);
-                    if (k >= labelViews.length) continue;
+                    if (s.preview.length > 0) renderer.drawShape(m, s.preview, s.preview.length, GLES20.GL_POINTS, hot ? 1f : .3f, hot ? 1f : .3f, hot ? 1f : .3f, hot ? px*1.6f : px);
+                    if (k >= labelViews.length - 2) continue;   // keep two for the A·B labels
                     float lx = s.cx, ly = s.cy + s.r*.5f, lz = s.cz;
                     float cw = m[3]*lx + m[7]*ly + m[11]*lz + m[15]; if (cw <= .05f) continue;
                     float nx = (m[0]*lx + m[4]*ly + m[8]*lz + m[12])/cw, ny = (m[1]*lx + m[5]*ly + m[9]*lz + m[13])/cw;
@@ -1431,8 +1451,8 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
             for (int i = 0; i < items.size(); i++) {
                 AiObjects.Item it = items.get(i);
                 boolean hot = activeObj == 100 + i;
-                renderer.drawSphere(m, it.x, it.y, it.z, it.r, hot ? 1f : .2f, hot ? .35f : .9f, hot ? .2f : 1f);
-                if (k >= labelViews.length) continue;
+                float g1 = hot ? 1f : .55f; renderer.drawSphere(m, it.x, it.y, it.z, it.r, g1, g1, g1);
+                if (k >= labelViews.length - 2) continue;
                 float lx = it.x, ly = it.y + it.r, lz = it.z;
                 float cw = m[3]*lx + m[7]*ly + m[11]*lz + m[15]; if (cw <= .05f) continue;
                 float nx = (m[0]*lx + m[4]*ly + m[8]*lz + m[12])/cw, ny = (m[1]*lx + m[5]*ly + m[9]*lz + m[13])/cw;
@@ -1446,18 +1466,20 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         float[] p = probeS;
         if (!valid || p == null) return;
         float i = hudIntensity;
-        if (nearOn) renderer.drawShape(m, new float[]{p[0], p[1], p[2], nearS[0], nearS[1], nearS[2]}, 6, GLES20.GL_LINES, 1f, .55f, .1f, 1);
-        renderer.drawShape(m, p, 3, GLES20.GL_POINTS, 1f, 1f - i, 1f - i, dp(8));
+        if (nearOn) renderer.drawShape(m, new float[]{p[0], p[1], p[2], nearS[0], nearS[1], nearS[2]}, 6, GLES20.GL_LINES, 1f, 1f, 1f, 1);
+        float pg = .55f + .45f*i; renderer.drawShape(m, p, 3, GLES20.GL_POINTS, pg, pg, pg, dp(8 + 4*i));
         if (showPhone && camS != null && camFwdS != null) {
-            renderer.drawShape(m, camS, 3, GLES20.GL_POINTS, .1f, .9f, 1f, dp(7));
-            renderer.drawShape(m, new float[]{camS[0], camS[1], camS[2], camFwdS[0], camFwdS[1], camFwdS[2]}, 6, GLES20.GL_LINES, .1f, .9f, 1f, 1);
+            renderer.drawShape(m, camS, 3, GLES20.GL_POINTS, .75f, .75f, .75f, dp(7));
+            renderer.drawShape(m, new float[]{camS[0], camS[1], camS[2], camFwdS[0], camFwdS[1], camFwdS[2]}, 6, GLES20.GL_LINES, .75f, .75f, .75f, 1);
         }
     }
 
-    /** Scan A (green, the middle of the floor) and B (blue): rings, short pillars, an arrow A→B (= Unreal's +X) and text labels. */
+    static final float B_GREY = .72f;
+    /** Scan A (white, two rings, the middle of the floor) and B (grey, one ring): rings, short pillars, an arrow A→B (= Unreal's +X) and text labels. */
     private void markAB(float[] m, float[] a, float[] b) {
-        if (a != null) { ring(m, a, .15f, .2f, 1f, .4f); renderer.drawShape(m, new float[]{a[0], a[1], a[2], a[0], a[1] + .35f, a[2]}, 6, GLES20.GL_LINES, .2f, 1f, .4f, 1); renderer.drawShape(m, a, 3, GLES20.GL_POINTS, .2f, 1f, .4f, dp(12)); }
-        if (b != null) { ring(m, b, .15f, .3f, .6f, 1f); renderer.drawShape(m, new float[]{b[0], b[1], b[2], b[0], b[1] + .35f, b[2]}, 6, GLES20.GL_LINES, .3f, .6f, 1f, 1); renderer.drawShape(m, b, 3, GLES20.GL_POINTS, .3f, .6f, 1f, dp(12)); }
+        // black-and-white UI: A = white, two rings, big point; B = grey, one ring, smaller point
+        if (a != null) { ring(m, a, .15f, 1f, 1f, 1f); ring(m, a, .2f, 1f, 1f, 1f); renderer.drawShape(m, new float[]{a[0], a[1], a[2], a[0], a[1] + .35f, a[2]}, 6, GLES20.GL_LINES, 1f, 1f, 1f, 1); renderer.drawShape(m, a, 3, GLES20.GL_POINTS, 1f, 1f, 1f, dp(12)); }
+        if (b != null) { ring(m, b, .15f, B_GREY, B_GREY, B_GREY); renderer.drawShape(m, new float[]{b[0], b[1], b[2], b[0], b[1] + .35f, b[2]}, 6, GLES20.GL_LINES, B_GREY, B_GREY, B_GREY, 1); renderer.drawShape(m, b, 3, GLES20.GL_POINTS, B_GREY, B_GREY, B_GREY, dp(9)); }
         if (a != null && b != null) {
             float d = Alignment.horizontal(a, b);
             if (d > 1e-4f) {
@@ -1492,7 +1514,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         final int lc; final float[] lxy; final String[] lt;
         synchronized (labelLock) { lc = labelCount; lxy = labelXY.clone(); lt = labelTxt.clone(); }
         runOnUiThread(() -> {
-            status.setText(info); hud.setText(h); crosshair.setTextColor(green ? 0xff4ade80 : 0xffffffff); refreshPanel();
+            status.setText(info); hud.setText(h); crosshair.setText(green ? "⊕" : "+"); crosshair.setTextColor(green ? UI_FG : UI_DIM); refreshPanel();
             if (scanning) scanOverlayText.setText(h + "\n" + reason + " · " + note);
             for (int i = 0; i < labelViews.length; i++) {
                 TextView t = labelViews[i];
@@ -1511,7 +1533,7 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         }
         if (aimTarget != 0) return floorHit ? "바닥 인식됨 · 원을 테이프 지점에 맞추고 기록 버튼을 누르세요" : "바닥을 찾는 중 · 바닥을 비추며 휴대폰을 천천히 움직이세요";
         if (!valid) return cloud == null ? "스캔 없음 · 설정 ▼ 에서 스캔 파일을 여세요" : !aligned ? alignText : "추적 대기 중 · 카메라로 주변을 비추세요";
-        if (!walkMode) return "정렬 완료 · 위쪽 '🚶 걷기 테스트 시작'을 누르면 진동·소리·ESP32·언리얼 연동이 시작됩니다";
+        if (!walkMode) return "정렬 완료 · 위쪽 '▶︎ 걷기 테스트 시작'을 누르면 진동·소리·ESP32·언리얼 연동이 시작됩니다";
         float d = hudDist, i = hudIntensity; int o = hudObj;
         StringBuilder bar = new StringBuilder(); int n = Math.round(i*12); for (int k = 0; k < 12; k++) bar.append(k < n ? '█' : '·');
         String what = o < 0 ? "범위 밖" : o == 0 ? (walkMode ? "벽·장애물" : "스캔 표면") : objName(o);
@@ -1523,16 +1545,16 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
                 if (b != null && !Float.isInfinite(b.floorD)) nearest = String.format(Locale.US, "%s %.2fm", b.name, b.floorD*sc);
             }
             boolean justTouched = SystemClock.uptimeMillis() - touchedAt < 1500 && touchedObj >= 0;
-            String touched = justTouched ? "▶ 닿음: " + objName(touchedObj) : "가장 가까운 사물: " + nearest;
+            String touched = justTouched ? mono("▶") + " 닿음: " + objName(touchedObj) : "가장 가까운 사물: " + nearest;
             String guide = guideOn ? String.format(Locale.US, "\n안내: 앞 %s · 주변 %s%s", Float.isInfinite(hudAhead) ? "열림" : String.format(Locale.US, "%.2fm", hudAhead),
                 Float.isInfinite(hudNear) ? "여유" : String.format(Locale.US, "%.2fm", hudNear), hudDeadEnd ? " · 막다른 곳" : "") : "";
             String snd = soundNow;
-            return String.format(Locale.US, "🚶 %s\n진동 %s %3.0f%%%s%s%s", touched, bar, i*100, o < 0 ? "" : " (" + what + (Float.isInfinite(d) ? "" : String.format(Locale.US, " %.2fm", d)) + ")",
+            return String.format(Locale.US, "● %s\n진동 %s %3.0f%%%s%s%s", touched, bar, i*100, o < 0 ? "" : " (" + what + (Float.isInfinite(d) ? "" : String.format(Locale.US, " %.2fm", d)) + ")",
                 snd.isEmpty() ? "" : "\n♪ " + snd, guide);
         }
         float[] p = lastPosition;
         return String.format(Locale.US, "%s %s %s\n%s %3.0f%%  X %.2f  Y %.2f  Z %.2f m",
-            hudContact ? "▶ 접촉" : "  근접", what, Float.isInfinite(d) ? "" : String.format(Locale.US, "%.2fm", d), bar, i*100, p[0], p[1], p[2]);
+            hudContact ? mono("▶") + " 접촉" : "  근접", what, Float.isInfinite(d) ? "" : String.format(Locale.US, "%.2fm", d), bar, i*100, p[0], p[1], p[2]);
     }
     private String objName(int id) {
         Collisions tw = twin;
@@ -1547,12 +1569,12 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         float[] w = new float[16]; Matrix.multiplyMM(w, 0, proj, 0, viewM, 0);
         float[] a = realA != null && realA.getTrackingState() == TrackingState.TRACKING ? realA.getPose().getTranslation() : null;
         float[] b = realB != null && realB.getTrackingState() == TrackingState.TRACKING ? realB.getPose().getTranslation() : null;
-        if (a != null) { ring(w, a, .08f, .2f, 1f, .4f); renderer.drawShape(w, a, 3, GLES20.GL_POINTS, .2f, 1f, .4f, dp(10)); }
-        if (b != null) { ring(w, b, .08f, .3f, .6f, 1f); renderer.drawShape(w, b, 3, GLES20.GL_POINTS, .3f, .6f, 1f, dp(10)); }
+        if (a != null) { ring(w, a, .08f, 1f, 1f, 1f); ring(w, a, .11f, 1f, 1f, 1f); renderer.drawShape(w, a, 3, GLES20.GL_POINTS, 1f, 1f, 1f, dp(10)); }
+        if (b != null) { ring(w, b, .08f, B_GREY, B_GREY, B_GREY); renderer.drawShape(w, b, 3, GLES20.GL_POINTS, B_GREY, B_GREY, B_GREY, dp(8)); }
         if (a != null && b != null) renderer.drawShape(w, new float[]{a[0], a[1], a[2], b[0], b[1], b[2]}, 6, GLES20.GL_LINES, 1f, 1f, 1f, 1);
         if (aimTarget != 0 && hit != null) {
             float[] t = hit.getHitPose().getTranslation(); boolean isA = aimTarget == 1;
-            ring(w, t, .12f, isA ? .2f : .3f, isA ? 1f : .6f, isA ? .4f : 1f); ring(w, t, .03f, 1f, 1f, 1f);
+            float g = isA ? 1f : B_GREY; ring(w, t, .12f, g, g, g); if (isA) ring(w, t, .15f, g, g, g); ring(w, t, .03f, 1f, 1f, 1f);
         }
         if (aimTarget == 0) return;
         float[] sa, sb; synchronized (data) { sa = scanA; sb = scanB; }
@@ -1561,8 +1583,8 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
             // the scan's place in the room is known: stand pillars on its A·B so the crosshair can go right under them
             for (int k = 0; k < 2; k++) {
                 float[] p = xf(worldFromS, k == 0 ? sa : sb); boolean aimed = aimTarget == k + 1;
-                float r = k == 0 ? .2f : .3f, g = k == 0 ? 1f : .6f, bl = k == 0 ? .4f : 1f;
-                ring(w, p, .15f, r, g, bl); if (aimed) { ring(w, p, .22f, r, g, bl); ring(w, p, .3f, r, g, bl); }
+                float r = k == 0 ? 1f : B_GREY, g = r, bl = r;
+                ring(w, p, .15f, r, g, bl); if (k == 0) ring(w, p, .19f, r, g, bl); if (aimed) { ring(w, p, .26f, r, g, bl); ring(w, p, .34f, r, g, bl); }
                 renderer.drawShape(w, new float[]{p[0], p[1], p[2], p[0], p[1] + (aimed ? 1.2f : .6f), p[2]}, 6, GLES20.GL_LINES, r, g, bl, 1);
                 renderer.drawShape(w, p, 3, GLES20.GL_POINTS, r, g, bl, dp(aimed ? 14 : 9));
             }
@@ -1573,14 +1595,14 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         }
     }
 
-    /** While aiming without a known scan placement: a top-down map of the scan in the corner with scan A (green) and B (blue). */
+    /** While aiming without a known scan placement: a top-down map of the scan in the corner with scan A (white, big) and B (grey, small). */
     private void drawAimMap() {
         ScanLoader.Cloud c = cloud; float[] sa, sb; synchronized (data) { sa = scanA; sb = scanB; }
         if (c == null || sa == null || sb == null) return;
         int s = Math.round(Math.min(width, heightPx)*.42f), x = width - s - dp(8), y = heightPx - s - dp(110);
         GLES20.glViewport(x, y, s, s);
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(x, y, s, s);
-        GLES20.glClearColor(.02f, .03f, .05f, 1); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+        GLES20.glClearColor(0, 0, 0, 1); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         // look straight down, A→B pointing up the map, whole scan in view
         float d = Alignment.horizontal(sa, sb), ux = (sb[0]-sa[0])/d, uz = (sb[2]-sa[2])/d;
@@ -1592,10 +1614,10 @@ public final class MainActivity extends Activity implements GLSurfaceView.Render
         renderer.drawPoints(v, p, 2.5f*(eyeY - sa[1]), new float[3], 0, 1f);
         Matrix.multiplyMM(mvp2, 0, p, 0, v, 0);
         renderer.drawShape(mvp2, new float[]{sa[0], sa[1], sa[2], sb[0], sb[1], sb[2]}, 6, GLES20.GL_LINES, 1f, 1f, 1f, 1);
-        renderer.drawShape(mvp2, sa, 3, GLES20.GL_POINTS, .2f, 1f, .4f, dp(aimTarget == 1 ? 16 : 10));
-        renderer.drawShape(mvp2, sb, 3, GLES20.GL_POINTS, .3f, .6f, 1f, dp(aimTarget == 2 ? 16 : 10));
+        renderer.drawShape(mvp2, sa, 3, GLES20.GL_POINTS, 1f, 1f, 1f, dp(aimTarget == 1 ? 16 : 12));
+        renderer.drawShape(mvp2, sb, 3, GLES20.GL_POINTS, B_GREY, B_GREY, B_GREY, dp(aimTarget == 2 ? 13 : 8));
         Matrix.setIdentityM(m, 0);
-        renderer.drawShape(m, new float[]{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, 12, GLES20.GL_LINE_LOOP, .6f, .7f, .8f, 1);
+        renderer.drawShape(m, new float[]{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, 12, GLES20.GL_LINE_LOOP, .6f, .6f, .6f, 1);
         GLES20.glViewport(viewX, viewY, viewW, viewH);
     }
     private void ring(float[] mvp, float[] c, float rad, float r, float g, float b) {

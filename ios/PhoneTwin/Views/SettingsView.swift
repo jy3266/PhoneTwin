@@ -68,7 +68,7 @@ struct SettingsView: View {
     }
     private func pick(_ what: Importing) { importing = what; showImporter = true }
 
-    private func note(_ s: String) -> some View { Text(s).font(.caption2).foregroundColor(.gray) }
+    private func note(_ s: String) -> some View { Text(s).font(.caption2).foregroundColor(Mono.dim) }
     private func info(_ s: String) -> some View { Text(s).font(.caption).textSelection(.enabled) }
 
     // ---------------------------------------------------------------- 0
@@ -92,7 +92,7 @@ struct SettingsView: View {
         Section {
             Button("스캔 파일 열기 (PLY/OBJ/XYZ)") { pick(.scan) }
             Button(zUp ? "위쪽 축: Z (CloudCompare·LAS) · 눌러서 바꾸기" : "위쪽 축: Y (Polycam·Scaniverse) · 눌러서 바꾸기") { model.toggleUpAxis() }
-            Button("☁ GitHub에 올린 스캔 불러오기…") { model.chooseGitHubScan() }
+            Button("☁︎ GitHub에 올린 스캔 불러오기…") { model.chooseGitHubScan() }
             Button("현재 스캔 내보내기 (PLY 저장·공유)") { if let u = model.exportURL() { Share.present(u) } }
             info(model.scanInfo)
         } header: { Text("1 · 3D 스캔 파일 불러오기 / 내보내기") }
@@ -102,14 +102,14 @@ struct SettingsView: View {
     private var alignSection: some View {
         Section {
             HStack {
-                Button("스캔에서 A 탭") { model.startPick(1) }.buttonStyle(.bordered)
+                Button("스캔에서 A 탭") { model.startPick(1) }.buttonStyle(MonoButton())
                 Spacer()
-                Button("스캔에서 B 탭") { model.startPick(2) }.buttonStyle(.bordered)
+                Button("스캔에서 B 탭") { model.startPick(2) }.buttonStyle(MonoButton())
             }
             HStack {
-                Button("현장 A 조준·기록") { model.enterAim(1) }.buttonStyle(.bordered)
+                Button("현장 A 조준·기록") { model.enterAim(1) }.buttonStyle(MonoButton())
                 Spacer()
-                Button("현장 B 조준·기록") { model.enterAim(2) }.buttonStyle(.bordered)
+                Button("현장 B 조준·기록") { model.enterAim(2) }.buttonStyle(MonoButton())
             }
             Toggle("A–B 실측 거리로 스케일 보정 (사진측량 스캔용)", isOn: $useScale)
             info(model.alignInfo)
@@ -142,19 +142,19 @@ struct SettingsView: View {
                     VStack(alignment: .leading) {
                         Text("\(AiLabels.korean(lab)) ×\(groups[lab]?.count ?? 0)")
                         let s = Prefs.soundName(AiLabels.fileKey(lab))
-                        Text("소리: \(s.isEmpty ? "기본" : s)").font(.caption).foregroundColor(.gray)
+                        Text("소리: \(s.isEmpty ? "기본" : s)").font(.caption).foregroundColor(Mono.dim)
                     }
                     Spacer()
-                    Button("소리 지정") { pick(.sound(lab)) }.buttonStyle(.bordered)
-                    Button("삭제") { model.removeAiLabel(lab) }.buttonStyle(.bordered).tint(.red)
+                    Button("소리 지정") { pick(.sound(lab)) }.buttonStyle(MonoButton())
+                    Button("삭제") { model.removeAiLabel(lab) }.buttonStyle(MonoButton())
                 }
             }
             let def = Prefs.soundName("default")
             info("기본 소리: \(def.isEmpty ? "내장 신호음" : def)")
             HStack {
-                Button("다른 사물에 소리 지정…") { showLabels = true }.buttonStyle(.bordered)
+                Button("다른 사물에 소리 지정…") { showLabels = true }.buttonStyle(MonoButton())
                 Spacer()
-                Button("기본 소리 지정") { pick(.sound("default")) }.buttonStyle(.bordered)
+                Button("기본 소리 지정") { pick(.sound("default")) }.buttonStyle(MonoButton())
             }
             Button("AI 사물 전체 삭제", role: .destructive) { model.clearAi() }
             if !model.soundInfo.isEmpty { info(model.soundInfo) }
@@ -177,9 +177,9 @@ struct SettingsView: View {
             TextField("ESP32 IP (예: 192.168.0.50)", text: $espHost).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never)
             HStack { Text("포트"); TextField("4210", value: $espPort, format: .number.grouping(.never)).keyboardType(.numberPad).multilineTextAlignment(.trailing) }
             HStack {
-                Button("ESP32 송신 시작") { model.startEsp(host: espHost, port: espPort) }.buttonStyle(.borderedProminent)
+                Button("ESP32 송신 시작") { model.startEsp(host: espHost, port: espPort) }.buttonStyle(MonoButton(filled: true))
                 Spacer()
-                Button("중지") { model.feedback.setEsp(on: false) }.buttonStyle(.bordered)
+                Button("중지") { model.feedback.setEsp(on: false) }.buttonStyle(MonoButton())
             }
             info(model.espInfo)
             note("처음 송신할 때 '로컬 네트워크' 접근을 허용하세요. iPhone은 x.x.x.255 같은 브로드캐스트 주소로 보낼 수 없으니 ESP32의 실제 IP를 넣으세요.")
@@ -194,9 +194,9 @@ struct SettingsView: View {
             SecureField("GitHub 토큰 (github_pat_…)", text: $ghToken).onChange(of: ghToken) { Keychain.set("gh_token", $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             Toggle("스캔 저장 후 자동 업로드", isOn: $ghAuto)
             HStack {
-                Button("현재 스캔 업로드") { model.uploadScan() }.buttonStyle(.borderedProminent).disabled(model.uploading)
+                Button("현재 스캔 업로드") { model.uploadScan() }.buttonStyle(MonoButton(filled: true)).disabled(model.uploading)
                 Spacer()
-                Button("☁ 올린 스캔 불러오기…") { model.chooseGitHubScan() }.buttonStyle(.bordered)
+                Button("☁︎ 올린 스캔 불러오기…") { model.chooseGitHubScan() }.buttonStyle(MonoButton())
             }
             info(model.ghStatus)
             note("업로드하면 웹 뷰어(GitHub Pages)와 언리얼 ARKO_PROJECT가 이 스캔을 자동으로 가져갑니다. 토큰은 GitHub → Settings → Developer settings → Fine-grained tokens에서 이 저장소 하나만 고르고 Contents 권한을 Read and write로 만들어 붙여 넣으세요. 토큰은 이 iPhone의 키체인에만 저장됩니다. 불러오기는 토큰 없이도 됩니다.")
@@ -220,9 +220,9 @@ struct SettingsView: View {
                 HStack { Text("포트"); TextField("7777", value: $uePort, format: .number.grouping(.never)).keyboardType(.numberPad).multilineTextAlignment(.trailing) }
             }
             HStack {
-                Button("송신 시작") { model.startUnreal(relay: viaRelay, host: ueHost, port: uePort, relayUrl: relayUrl, room: relayRoom, key: relayKey) }.buttonStyle(.borderedProminent)
+                Button("송신 시작") { model.startUnreal(relay: viaRelay, host: ueHost, port: uePort, relayUrl: relayUrl, room: relayRoom, key: relayKey) }.buttonStyle(MonoButton(filled: true))
                 Spacer()
-                Button("중지") { model.unreal.stop() }.buttonStyle(.bordered)
+                Button("중지") { model.unreal.stop() }.buttonStyle(MonoButton())
             }
             Toggle("언리얼이 계산한 진동 사용 (UDP 4211 또는 릴레이로 수신)", isOn: $ueHaptic)
             info(model.unrealInfo)
@@ -253,7 +253,7 @@ struct NumberRow: View {
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 90)
-                .foregroundColor(bad ? .red : .primary)
+                .foregroundColor(bad ? Mono.dim : .primary).strikethrough(bad)
                 .onAppear { text = String(format: "%g", value) }
                 .onChange(of: text) { t in
                     if let v = Double(t.replacingOccurrences(of: ",", with: ".")), range.contains(v) {
@@ -278,7 +278,7 @@ struct GitHubListView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text((e.id == choices.current ? "● " : "") + e.id).font(.body)
                         Text("\(e.created.count >= 16 ? String(e.created.prefix(16)).replacingOccurrences(of: "T", with: " ") : e.created) · \(e.points.formatted())점\(e.device.isEmpty ? "" : " · " + e.device)")
-                            .font(.caption).foregroundColor(.gray)
+                            .font(.caption).foregroundColor(Mono.dim)
                     }
                 }
             }

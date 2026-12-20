@@ -11,7 +11,7 @@ final class CloudRenderer {
         "void main(){vec4 mv=uMV*vec4(aPos,1.);gl_Position=uP*mv;" +
         "gl_PointSize=clamp(uSize/max(.05,-mv.z),1.,16.);" +
         "float g=uGlow>0.?1.-smoothstep(0.,uGlow,distance(aPos,uProbe)):0.;" +
-        "vCol=mix(aCol,vec3(1.,.28,.12),g*.85);}";
+        "vCol=mix(aCol,vec3(1.),g*.85);}";   // hand glow: towards white (black-and-white UI)
     private static final String POINT_FS =
         "precision mediump float;uniform float uAlpha;varying vec3 vCol;void main(){gl_FragColor=vec4(vCol,uAlpha);}";
     private static final String LINE_VS =
