@@ -269,6 +269,7 @@ void APhoneTwinScanActor::BeginPlay()
 		FString Route;   // -PhoneTwinRoute=direct|td
 		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinRoute="), Route)) UwbRoute = Route.StartsWith(TEXT("d"), ESearchCase::IgnoreCase) ? EPhoneTwinUwbRoute::Direct : EPhoneTwinUwbRoute::TouchDesigner;
 		if (FParse::Param(FCommandLine::Get(), TEXT("PhoneTwinExhibition"))) bExhibitionMode = true;
+		if (FParse::Param(FCommandLine::Get(), TEXT("PhoneTwinExhPreview"))) bExhPreview = true;   // tests: every shape uncovered
 		if (FParse::Param(FCommandLine::Get(), TEXT("NoPhoneTwinRelay"))) bUseRelay = false;
 		FString Src;   // -PhoneTwinSource=phone|uwb
 		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinSource="), Src)) Source = Src.StartsWith(TEXT("p"), ESearchCase::IgnoreCase) ? EPhoneTwinSource::Phone : EPhoneTwinSource::Esp32;   // tests: nothing reaches the real relay (visitor trails)

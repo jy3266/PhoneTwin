@@ -484,11 +484,23 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "8"))
 	int32 ExhSmoothSteps = 3;
 
+	/** Shapes that look like the object: the name decides the kind (침대/장롱/화장대/책 = box with its details, 사진/표창장/달력/
+	 *  거울/문 = thin panel, 휴지통/휴지/병 = turned shape, anything else = its scan points as a surface) and the scan points fit
+	 *  it. Off = every object is the smoothed blob of its collision cells. Console PhoneTwin.ExhShapes 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
+	bool bExhFittedShapes = true;
+
 	/** Review camera: degrees per second around the room. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
 	float ExhOrbitDegPerSec = 4.f;
 
 	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhibition(bool bOn);
+	/** Preview: all the dust off and the room lit, to look at every shape at once (console PhoneTwin.ExhPreview, -PhoneTwinExhPreview). */
+	UPROPERTY(Transient, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
+	bool bExhPreview = false;
+	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhPreview(bool bOn);
+	/** Fitted shapes on/off (bExhFittedShapes); the exhibition scene is rebuilt. */
+	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhFittedShapes(bool bOn);
 
 	// ---------------------------------------------------------------- live readouts
 	UPROPERTY(BlueprintReadOnly, Category = "Phone Twin|State") bool bTracking = false;

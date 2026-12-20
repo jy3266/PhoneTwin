@@ -423,3 +423,115 @@ bool FPhoneTwinExhibitionTest::RunTest(const FString&)
 	TestEqual(TEXT("new visitor: no record"), F.EverShare(), 0.f);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhoneTwinExhShapesTest, "PhoneTwin.ExhShapes", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPhoneTwinExhShapesTest::RunTest(const FString&)
+{
+	using namespace PhoneTwin;
+	// names (the collision editor's Korean names first, then the AI label)
+	struct FCase { const TCHAR* Name; const TCHAR* Label; EExhShape Kind; const TCHAR* Style; };
+	const FCase Cases[] = {
+		{ TEXT("침대"), TEXT("bed"), EExhShape::Box, TEXT("bed") }, { TEXT("화장대"), TEXT("bed"), EExhShape::Box, TEXT("dresser") },
+		{ TEXT("화장품"), TEXT("bottle"), EExhShape::Cylinder, TEXT("bottle") }, { TEXT("책상"), TEXT(""), EExhShape::Box, TEXT("table") },
+		{ TEXT("성경책"), TEXT("book"), EExhShape::Box, TEXT("book") }, { TEXT("표창장"), TEXT("상자"), EExhShape::Panel, TEXT("frame") },
+		{ TEXT("할머니 사진"), TEXT("상자"), EExhShape::Panel, TEXT("frame") }, { TEXT("문"), TEXT("상자"), EExhShape::Panel, TEXT("door") },
+		{ TEXT("문_2"), TEXT(""), EExhShape::Panel, TEXT("door") }, { TEXT("달력"), TEXT("새 사물"), EExhShape::Panel, TEXT("calendar") },
+		{ TEXT("거울"), TEXT("새 사물"), EExhShape::Panel, TEXT("mirror") }, { TEXT("휴지통"), TEXT("새 사물"), EExhShape::Cylinder, TEXT("bin") },
+		{ TEXT("휴지"), TEXT("새 사물"), EExhShape::Cylinder, TEXT("roll") }, { TEXT("장롱"), TEXT("상자"), EExhShape::Box, TEXT("wardrobe") },
+		{ TEXT("숯"), TEXT("새 사물"), EExhShape::Surface, TEXT("") }, { TEXT("옷"), TEXT("새 사물"), EExhShape::Surface, TEXT("") },
+		{ TEXT("병풍"), TEXT(""), EExhShape::Surface, TEXT("") }, { TEXT("키보드"), TEXT(""), EExhShape::Box, TEXT("box") },
+		{ TEXT("문서함"), TEXT(""), EExhShape::Surface, TEXT("") }, { TEXT("새 사물"), TEXT("chair"), EExhShape::Box, TEXT("chair") },
+	};
+	for (const FCase& C : Cases)
+	{
+		FString Style; const EExhShape K = ExhShapeFor(C.Name, C.Label, Style);
+		TestTrue(*FString::Printf(TEXT("%s -> %s (got %s)"), C.Name, *ExhShapeWord(C.Kind, C.Style), *ExhShapeWord(K, Style)), K == C.Kind && Style == C.Style);
+	}
+
+	// every triangle wound the Unreal way for its normals (front face clockwise from outside)
+	auto Wound = [](const FExhMesh& M)
+	{
+		int32 Ok = 0, N = 0;
+		for (int32 t = 0; t + 2 < M.Tri.Num(); t += 3, N++)
+		{
+			const FVector A = M.Pos[M.Tri[t]], B = M.Pos[M.Tri[t + 1]], C = M.Pos[M.Tri[t + 2]];
+			if (FVector::DotProduct(-FVector::CrossProduct(B - A, C - A), M.Nrm[M.Tri[t]] + M.Nrm[M.Tri[t + 1]] + M.Nrm[M.Tri[t + 2]]) > 0) Ok++;
+		}
+		return N ? (double)Ok / N : 0.0;
+	};
+
+	// a box 80 x 40 x 60 cm on the floor, turned 30°, scanned from one corner (top and two sides)
+	{
+		const double T = FMath::DegreesToRadians(30.0);
+		const FVector AX(FMath::Cos(T), FMath::Sin(T), 0), AY(-FMath::Sin(T), FMath::Cos(T), 0), O(50, 20, 0);
+		FExhFitIn In; In.FloorZ = 0; In.RoomCentre = O + AX * 300 + AY * 200 + FVector(0, 0, 100);
+		for (double x = -40; x <= 40; x += 2) for (double y = -20; y <= 20; y += 2) In.Points.Add(O + AX * x + AY * y + FVector(0, 0, 60));
+		for (double x = -40; x <= 40; x += 2) for (double z = 2; z <= 60; z += 2) In.Points.Add(O + AX * x + AY * 20 + FVector(0, 0, z));
+		for (double y = -20; y <= 20; y += 2) for (double z = 2; z <= 60; z += 2) In.Points.Add(O + AX * 40 + AY * y + FVector(0, 0, z));
+		FExhMesh M; FString Info;
+		TestTrue(TEXT("box fitted"), BuildFittedMesh(EExhShape::Box, TEXT("box"), In, nullptr, M, Info));
+		FBox L(ForceInit); for (const FVector& P : M.Pos) { const FVector D = P - O; L += FVector(FMath::Abs(FVector::DotProduct(D, AX)), FMath::Abs(FVector::DotProduct(D, AY)), D.Z); }
+		TestTrue(*FString::Printf(TEXT("box size along its own axes (%s)"), *L.ToString()), FMath::Abs(L.Max.X - 40) < 3 && FMath::Abs(L.Max.Y - 20) < 3 && FMath::Abs(L.Max.Z - 60) < 2.5 && L.Min.Z > -1);
+		int32 Outward = 0; for (int32 v = 0; v < M.Pos.Num(); v++) if (FVector::DotProduct(M.Nrm[v], M.Pos[v] - (O + FVector(0, 0, 30))) > 0) Outward++;
+		TestTrue(*FString::Printf(TEXT("box normals out (%d / %d)"), Outward, M.Pos.Num()), Outward >= M.Pos.Num() * 98 / 100);
+		TestTrue(*FString::Printf(TEXT("box winding (%.3f)"), Wound(M)), Wound(M) > .98);
+	}
+
+	// a bed: mattress top at 50 cm, a headboard up to 100 cm at one end
+	{
+		FExhFitIn In; In.FloorZ = 0; In.RoomCentre = FVector(0, 300, 100);
+		for (double x = -100; x <= 92; x += 3) for (double y = -50; y <= 50; y += 3) In.Points.Add(FVector(x, y, 50));
+		for (double y = -50; y <= 50; y += 3) for (double z = 50; z <= 100; z += 3) In.Points.Add(FVector(93, y, z));
+		for (double y = -50; y <= 50; y += 3) for (double x = 93; x <= 100; x += 3) In.Points.Add(FVector(x, y, 100));
+		for (double x = -100; x <= 100; x += 3) for (double z = 2; z <= 50; z += 3) In.Points.Add(FVector(x, 50, z));
+		FExhMesh M; FString Info;
+		TestTrue(TEXT("bed fitted"), BuildFittedMesh(EExhShape::Box, TEXT("bed"), In, nullptr, M, Info));
+		TestTrue(*FString::Printf(TEXT("bed has a headboard (%s)"), *Info), Info.Contains(TEXT("머리판")) && M.Box.Max.Z > 90 && M.Box.Max.Z < 106);
+		double MidTop = 0; for (const FVector& P : M.Pos) if (FMath::Abs(P.X) < 20 && FMath::Abs(P.Y) < 20) MidTop = FMath::Max(MidTop, P.Z);
+		TestTrue(*FString::Printf(TEXT("mattress top in the middle (%.1f)"), MidTop), MidTop > 40 && MidTop < 58);
+		TestTrue(*FString::Printf(TEXT("bed winding (%.3f)"), Wound(M)), Wound(M) > .98);
+	}
+
+	// a framed picture 40 x 30 standing 15 cm in front of a wall: the panel goes on the picture, not on the wall
+	{
+		FExhFitIn In; In.FloorZ = 0; In.RoomCentre = FVector(300, 0, 100);
+		for (double y = -20; y <= 20; y += 2) for (double z = 50; z <= 80; z += 2) In.Points.Add(FVector(0, y, z));
+		for (double y = -30; y <= 30; y += 2) for (double z = 40; z <= 90; z += 2) In.Points.Add(FVector(-15, y, z));
+		FExhMesh M; FString Info;
+		TestTrue(TEXT("panel fitted"), BuildFittedMesh(EExhShape::Panel, TEXT("frame"), In, nullptr, M, Info));
+		TestTrue(*FString::Printf(TEXT("panel on the picture (x %.1f .. %.1f)"), M.Box.Min.X, M.Box.Max.X), M.Box.Min.X > -4 && M.Box.Max.X < 3.5 && M.Box.Max.X > 0);
+		TestTrue(*FString::Printf(TEXT("panel size (%s)"), *M.Box.GetSize().ToString()), FMath::Abs(M.Box.GetSize().Y - 40) < 3.5 && FMath::Abs(M.Box.GetSize().Z - 30) < 3.5);
+		// the frame stands proud of the picture: the front is higher at the edge than in the middle
+		double Edge = -1e9, Mid = -1e9;
+		for (const FVector& P : M.Pos) { if (FMath::Abs(P.Y) < 3 && FMath::Abs(P.Z - 65) < 3) Mid = FMath::Max(Mid, P.X); if (FMath::Abs(P.Y - 19) < 1.2 && FMath::Abs(P.Z - 65) < 5) Edge = FMath::Max(Edge, P.X); }
+		TestTrue(*FString::Printf(TEXT("frame raised (edge %.1f, middle %.1f)"), Edge, Mid), Edge > Mid + .6);
+		TestTrue(*FString::Printf(TEXT("panel winding (%.3f)"), Wound(M)), Wound(M) > .98);
+	}
+
+	// a waste bin (r 15, 35 high) seen from one side, inside the editor's box: a turned shape with an open top
+	{
+		FExhFitIn In; In.FloorZ = 0; In.RoomCentre = FVector(400, 50, 100); In.CellSize = 4;
+		const FVector2D C(100, 50);
+		for (double a = -90; a <= 90; a += 6) for (double z = 2; z <= 35; z += 2)
+			In.Points.Add(FVector(C.X + 15 * FMath::Cos(FMath::DegreesToRadians(a)), C.Y + 15 * FMath::Sin(FMath::DegreesToRadians(a)), z));
+		for (double x = 86; x <= 114; x += 4) for (double y = 36; y <= 64; y += 4) for (double z = 2; z <= 34; z += 4) In.Cells.Add(FVector(x, y, z));
+		FExhMesh M; FString Info;
+		TestTrue(TEXT("bin fitted"), BuildFittedMesh(EExhShape::Cylinder, TEXT("bin"), In, nullptr, M, Info));
+		double RMax = 0; bool bInner = false;
+		for (const FVector& P : M.Pos)
+		{
+			const double r = FVector2D::Distance(FVector2D(P.X, P.Y), C);
+			RMax = FMath::Max(RMax, r);
+			if (r > 1 && r < 14.7 && P.Z > 30)   // the inside of the wall near the rim faces the axis
+			{
+				const int32 v = &P - M.Pos.GetData();
+				if (FVector2D::DotProduct(FVector2D(M.Nrm[v].X, M.Nrm[v].Y), (FVector2D(P.X, P.Y) - C) / r) < -.5) bInner = true;
+			}
+		}
+		TestTrue(*FString::Printf(TEXT("bin radius (%.1f, %s)"), RMax, *Info), FMath::Abs(RMax - 15) < 1.6);
+		TestTrue(TEXT("bin is open at the top (an inner wall)"), bInner);
+		TestTrue(*FString::Printf(TEXT("bin height (%.1f)"), M.Box.Max.Z), FMath::Abs(M.Box.Max.Z - 35) < 2 && M.Box.Min.Z > -1 && M.Box.Min.Z < 1);
+		TestTrue(*FString::Printf(TEXT("bin winding (%.3f)"), Wound(M)), Wound(M) > .98);
+	}
+	return true;
+}

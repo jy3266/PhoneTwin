@@ -43,6 +43,37 @@ namespace PhoneTwin
 	 */
 	PHONETWINLINK_API bool BuildShapeMesh(const TArray<FVector>& Cells, double CellSize, const FColorGrid* Colors, int32 SmoothSteps, FExhMesh& Out, int32 MaxSamples = 2500000);
 
+	// ---------------------------------------------------------------- shapes that look like the object (PhoneTwinExhShapes.cpp)
+	/** What an object is drawn as: its cells (the old blob), its scan points as a surface, or a shape fitted to its points. */
+	enum class EExhShape : uint8 { Cells, Surface, Box, Panel, Cylinder };
+
+	/**
+	 * The shape family a name says (the editor's Korean name first, then the AI label in English). Style is the finer kind:
+	 * Box: bed, wardrobe, dresser, fridge, table, chair, couch, book, box · Panel: frame, mirror, door, window, calendar, screen ·
+	 * Cylinder: bin, roll, bottle, cup, can. Anything else is Surface (clothes, plants, charcoal…).
+	 */
+	PHONETWINLINK_API EExhShape ExhShapeFor(const FString& Name, const FString& Label, FString& Style);
+	/** Korean word for the status line and the log. */
+	PHONETWINLINK_API FString ExhShapeWord(EExhShape Shape, const FString& Style);
+
+	/** One object for the fitting: its scan points (cm, actor frame, above the floor) and its collision cells. */
+	struct FExhFitIn
+	{
+		TArray<FVector> Points;
+		TArray<FVector> Cells; double CellSize = 4;
+		double FloorZ = 0;
+		FVector RoomCentre = FVector::ZeroVector;   // a point in the middle of the room (fronts face it)
+	};
+
+	/**
+	 * A closed mesh of the kind ExhShapeFor said, fitted to the object's points: an upright box turned to the points (with
+	 * the details of its style: a bed's headboard and pillow, a wardrobe's doors and handles…), a thin panel on the front
+	 * plane of the points with the outline of the points row by row (frames, a door with its knob and jambs, a calendar's
+	 * binding), a turned shape (bin with an open top, roll with its hole, bottle with a neck), or the scan points as a
+	 * surface. Colours from Colors. Info says what was made. False when there is too little to go on (draw the cells).
+	 */
+	PHONETWINLINK_API bool BuildFittedMesh(EExhShape Kind, const FString& Style, const FExhFitIn& In, const FColorGrid* Colors, FExhMesh& Out, FString& Info);
+
 	/** Dust on one mesh, per vertex: Now = cleared at the moment (0 dust .. 1 bare), Ever = most it was ever cleared. */
 	struct PHONETWINLINK_API FRevealField
 	{
