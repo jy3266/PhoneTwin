@@ -18,7 +18,7 @@
     <button id="menu" class="icon" aria-label="스캔 목록 열기">☰</button>
     <h1>PHONE TWIN <span>· 스캔 뷰어</span></h1>
     <a class="tab-link" href="immersive.html" title="관객의 움직임에 따라 공간이 점으로 드러나는 보기">몰입 보기 ✦</a>
-    <span id="liveDot" class="live-dot off" title="실시간 연결 (초록 = 움직임 수신 중)"></span>
+    <span id="liveDot" class="live-dot off" title="실시간 연결 (흰색 = 움직임 수신 중, 회색 = 연결됐지만 신호 없음)"></span>
     <span id="title" class="scan-title"></span>
   </header>
 
@@ -50,7 +50,7 @@
       <div class="buttons"><button id="relayGo">연결</button><button id="relayStop">끊기</button></div>
       <label class="check"><input id="followAud" type="checkbox"> 관객 따라가기 (카메라)</label>
       <div id="relayState" class="info muted">연결 안 됨</div>
-      <p class="hint">페이지를 열면 자동으로 DigitalOcean 릴레이에 읽기 전용(viewer)으로 붙습니다. 주황색 = 언리얼이 계산한 관객 위치(휴대폰·ESP32 중 선택된 장치), 하늘색 = 휴대폰, 자홍색 = ESP32. 바닥 선과 오른쪽 위 목록은 관객에서 각 사물 표면까지의 거리입니다. 인터넷을 거치므로 실제보다 0.1~0.3초 늦게 보입니다.</p>
+      <p class="hint">페이지를 열면 자동으로 DigitalOcean 릴레이에 읽기 전용(viewer)으로 붙습니다. 흰색(큰 점·꼬리) = 언리얼이 계산한 관객 위치(휴대폰·ESP32 중 선택된 장치), 밝은 회색 = 휴대폰, 어두운 회색 = ESP32. 바닥의 A = 흰 고리 둘, B = 회색 고리 하나. 바닥 선과 오른쪽 위 목록은 관객에서 각 사물 표면까지의 거리입니다. 인터넷을 거치므로 실제보다 0.1~0.3초 늦게 보입니다.</p>
     </section>
 
     <section>

@@ -8,13 +8,14 @@ import { SOUND_DEFAULTS, ballShape, boxShape, cellKey, distanceGain, flatten, gr
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
-const COLORS = [0xfacc15, 0x67e8f9, 0xf472b6, 0x86efac, 0xfb923c, 0xa78bfa, 0xf87171, 0x5eead4];
+// black and white page: neighbouring shapes differ in grey level; the selected one is white
+const COLORS = [0xd6d6d6, 0x8e8e8e, 0xb8b8b8, 0x707070, 0xc8c8c8, 0x9e9e9e, 0xe6e6e6, 0x7e7e7e];
 
 // ---------------------------------------------------------------- scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 stage.prepend(renderer.domElement);
-const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b1016);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x000000);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 500);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -26,7 +27,16 @@ const shapes = new THREE.Group(); scene.add(shapes);
 const gizmoTarget = new THREE.Object3D(); scene.add(gizmoTarget);
 const gizmo = new TransformControls(camera, renderer.domElement);
 gizmo.attach(gizmoTarget); gizmo.visible = false; gizmo.enabled = false; scene.add(gizmo);
-const walker = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.5, 20), new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.8 }));
+// the gizmo in grey levels instead of red / green / blue: X white, Y light grey, Z grey; the handle under the mouse white (not yellow)
+gizmo.traverse((o) => {
+  const m = o.material; if (!m || !m.color || m.userData.mono) return;
+  m.userData.mono = true;
+  const c = m.color, red = c.r > .5 && c.g < .5 && c.b < .5, green = c.g > .5 && c.r < .5, blue = c.b > .5 && c.r < .5 && c.g < .5;
+  const g = red ? 1 : green ? 0.72 : blue ? 0.5 : (c.r + c.g + c.b) / 3;
+  c.setRGB(g, g, g);
+  const setHex = c.setHex.bind(c); c.setHex = (h, ...rest) => setHex(h === 0xffff00 ? 0xffffff : h, ...rest);
+});
+const walker = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.5, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }));
 walker.visible = false; scene.add(walker);
 
 let cloud = null, data = null, occ = null, floor = 0, bounds = new THREE.Box3();
@@ -54,7 +64,7 @@ const matrix = new THREE.Matrix4();
 /** Cells drawn as instanced cubes: solid when selected, faint otherwise. */
 function rebuildMesh(c) {
   if (c.mesh) { shapes.remove(c.mesh); c.mesh.dispose(); c.mesh.material.dispose(); }
-  const n = c.cells.length / 3, v = vox(c), on = c === selected, color = COLORS[data.collisions.indexOf(c) % COLORS.length];
+  const n = c.cells.length / 3, v = vox(c), on = c === selected, color = on ? 0xffffff : COLORS[data.collisions.indexOf(c) % COLORS.length];
   const mat = new THREE.MeshLambertMaterial({ color, transparent: true, opacity: on ? 0.85 : 0.32, depthWrite: on });
   const mesh = new THREE.InstancedMesh(unit, mat, n);
   for (let i = 0; i < n; i++) {
@@ -313,17 +323,17 @@ function drawHaptic(now) {
   const d = walker.visible && walkHand != null ? walkHand : +$('hapticAt').value;
   let i = Math.min(1, objectIntensity(d, range) * gain);
   hapticPhase += dt * hapticRate(kind, i); const live = i * hapticShape(kind, hapticPhase);
-  g.clearRect(0, 0, W, H); g.fillStyle = '#0b1016'; g.fillRect(0, 0, W, H);
+  g.clearRect(0, 0, W, H); g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
   const top = 12, bot = 120, x0 = 10, x1 = W - 10, xs = (dd) => x0 + (1 - dd / Math.max(range, 0.01)) * (x1 - x0);
-  g.strokeStyle = '#334155'; g.beginPath(); g.moveTo(x0, bot); g.lineTo(x1, bot); g.stroke();
-  g.strokeStyle = '#facc15'; g.lineWidth = 2; g.beginPath();
+  g.strokeStyle = '#444'; g.beginPath(); g.moveTo(x0, bot); g.lineTo(x1, bot); g.stroke();
+  g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath();
   for (let k = 0; k <= 100; k++) { const dd = range * (1 - k / 100), y = bot - Math.min(1, objectIntensity(dd, range) * gain) * (bot - top); k ? g.lineTo(xs(dd), y) : g.moveTo(xs(dd), y); }
   g.stroke(); g.lineWidth = 1;
-  if (d < range) { g.fillStyle = '#fb923c'; g.beginPath(); g.arc(xs(d), bot - i * (bot - top), 5, 0, Math.PI * 2); g.fill(); }
-  g.fillStyle = '#94a3b8'; g.font = '12px system-ui, sans-serif'; g.fillText(`${fmtM(range)} 시작`, x0, bot + 16); g.textAlign = 'right'; g.fillText('닿음', x1, bot + 16); g.textAlign = 'left';
-  g.fillStyle = '#1e293b'; g.fillRect(x0, 150, x1 - x0, 26);
-  g.fillStyle = live > 0.02 ? '#f97316' : '#334155'; g.fillRect(x0, 150, (x1 - x0) * live, 26);
-  g.fillStyle = '#e2e8f0'; g.fillText(`${walker.visible && walkHand != null ? '관객 손' : '미리보기'} ${(d * 100).toFixed(0)} cm · 진동 ${Math.round(live * 255)}/255`, x0 + 6, 168);
+  if (d < range) { g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(xs(d), bot - i * (bot - top), 5, 0, Math.PI * 2); g.fill(); g.stroke(); g.lineWidth = 1; }
+  g.fillStyle = '#9a9a9a'; g.font = '12px system-ui, sans-serif'; g.fillText(`${fmtM(range)} 시작`, x0, bot + 16); g.textAlign = 'right'; g.fillText('닿음', x1, bot + 16); g.textAlign = 'left';
+  g.fillStyle = '#1a1a1a'; g.fillRect(x0, 150, x1 - x0, 26);
+  g.fillStyle = live > 0.02 ? '#8c8c8c' : '#333'; g.fillRect(x0, 150, (x1 - x0) * live, 26);
+  g.fillStyle = '#fff'; g.fillText(`${walker.visible && walkHand != null ? '관객 손' : '미리보기'} ${(d * 100).toFixed(0)} cm · 진동 ${Math.round(live * 255)}/255`, x0 + 6, 168);
 }
 requestAnimationFrame(drawHaptic);
 

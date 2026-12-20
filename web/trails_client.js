@@ -1,9 +1,15 @@
 // 몰입 보기: sign in (id + 4-digit PIN) to start an experience, walk, press 끝내기 to end it.
-// Every walk stays as a small trail of light: on-site walks (the real person Unreal tracks) in blue, web walks in purple.
+// Every walk stays as a small trail of light: on-site walks (the real person Unreal tracks) white, web walks dashed grey
+// (black and white, the default) — or blue and purple in the 컬러 look (setPalette).
 // Only your own trails carry your id. Server: the relay's /trails API (relay/trails.js, PROTOCOL.md §3-1).
 import * as THREE from 'three';
 
-const COLORS = { site: new THREE.Color(0x4fa9ff), web: new THREE.Color(0xb36dff) };
+const PALETTES = {
+  mono: { site: 0xffffff, web: 0x9c9c9c, dash: true, words: { site: '흰 빛', web: '회색 점선' } },
+  color: { site: 0x4fa9ff, web: 0xb36dff, dash: false, words: { site: '푸른 빛', web: '보라 빛' } },
+};
+let palette = PALETTES.mono;
+const COLORS = { site: new THREE.Color(palette.site), web: new THREE.Color(palette.web) };   // the current ones (uniforms point here)
 const MAX_DRAW_POINTS = 120000, JUMP_M = 3;   // a jump longer than 3 m is tracking, not flight
 
 export function createTrails(o) {
@@ -149,7 +155,7 @@ export function createTrails(o) {
     setPhase();
     const chip = $('expChip');
     chip.dataset.state = st.sid ? st.kind : 'idle';
-    $('chipText').textContent = st.sid ? `${st.id} · ${st.kind === 'site' ? '현장 체험 중 (푸른 빛)' : '웹 체험 중 (보라 빛)'}` :
+    $('chipText').textContent = st.sid ? `${st.id} · ${st.kind === 'site' ? `현장 체험 중 (${palette.words.site})` : `웹 체험 중 (${palette.words.web})`}` :
       st.ended === 'offline' ? '기록 없이 보는 중' : st.ended === 'free' ? '흔적 없이 둘러보는 중' : st.guest ? '로그인 없이 흔적 보기' : st.token ? `${st.id} · ${st.done ? '체험 끝 · 모든 흔적 보기' : '체험 전'}` : '로그인 전';
     $('endBtn').hidden = !st.sid; $('chipStart').hidden = !!st.sid || st.ended === 'offline';
   }
@@ -161,13 +167,14 @@ export function createTrails(o) {
   /** A camera-facing ribbon: every path point is two vertices pushed apart on screen; the fragment is a soft glow across it. */
   function material(color, alpha, width, taper = 0) {
     return new THREE.ShaderMaterial({
-      uniforms: { ...uni, uColor: { value: color }, uAlpha: { value: alpha }, uWidth: { value: width }, uTaper: { value: taper } },
+      uniforms: { ...uni, uColor: { value: color }, uAlpha: { value: alpha }, uWidth: { value: width }, uTaper: { value: taper }, uDash: { value: 0 } },
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       vertexShader: /* glsl */`
         attribute vec3 aPrev; attribute vec3 aNext; attribute float aSide; attribute float aU; attribute float aFresh;
         uniform float uTime, uScale, uWidth, uAlpha, uTaper; uniform vec2 uRes;
-        varying float vEdge; varying float vA;
+        varying float vEdge; varying float vA; varying float vU;
         void main() {
+          vU = aU;
           mat4 m = projectionMatrix * modelViewMatrix;
           vec4 c = m * vec4(position, 1.0), p = m * vec4(aPrev, 1.0), n = m * vec4(aNext, 1.0);
           vec2 asp = vec2(uRes.x / uRes.y, 1.0);
@@ -182,11 +189,12 @@ export function createTrails(o) {
           vA = uAlpha * flow * mix(0.65 + 0.35 * aFresh, aFresh * aFresh, uTaper);   // and fades out
         }`,
       fragmentShader: /* glsl */`
-        uniform vec3 uColor;
-        varying float vEdge; varying float vA;
+        uniform vec3 uColor; uniform float uDash;
+        varying float vEdge; varying float vA; varying float vU;
         void main() {
           float e = abs(vEdge), core = exp(-e * e * 30.0), halo = exp(-e * e * 3.5);
-          gl_FragColor = vec4(uColor * (0.45 * halo + 1.2 * core) + vec3(0.55 * core), vA * (0.3 * halo + core));
+          float f = fract(vU * 7.0), dash = mix(1.0, smoothstep(0.4, 0.5, f) * smoothstep(1.0, 0.92, f), uDash);   // web walks dashed (black and white look)
+          gl_FragColor = vec4(uColor * (0.45 * halo + 1.2 * core) + vec3(0.55 * core), vA * (0.3 * halo + core) * dash);
         }`,
     });
   }
@@ -269,6 +277,7 @@ export function createTrails(o) {
     tail.visible = phase === 'explore';
     if (!tail.visible) { pts.length = 0; return; }
     tail.material.uniforms.uColor.value.copy(COLORS[st.kind] || COLORS.web).lerp(white, 0.2);
+    tail.material.uniforms.uDash.value = palette.dash && st.kind !== 'site' ? 1 : 0;
     const last = pts[pts.length - 1];
     if (last && last.p.distanceTo(p) > JUMP_M) pts.length = 0;   // a tracking jump starts a new tail
     if (!last || last.p.distanceTo(p) > 0.01 || now - last.t > 100) pts.push({ p: p.clone(), t: now });
@@ -339,8 +348,20 @@ export function createTrails(o) {
     updateChip();
   }
 
+  /** 흑백 (default) or 컬러: trail colours, the dashes of web walks, the chip's words. */
+  function setPalette(mono) {
+    palette = mono ? PALETTES.mono : PALETTES.color;
+    COLORS.site.setHex(palette.site); COLORS.web.setHex(palette.web);
+    layers.siteMine.material.uniforms.uColor.value.copy(COLORS.site).lerp(white, 0.3);
+    layers.webMine.material.uniforms.uColor.value.copy(COLORS.web).lerp(white, 0.3);
+    for (const k of ['web', 'webMine']) layers[k].material.uniforms.uDash.value = palette.dash ? 1 : 0;
+    label.userData.text = '';   // redraw the id label in the new colour
+    if (st.trails.length) draw();
+    if (phase !== null) updateChip();   // before boot() the chip is not set up yet
+  }
+
   return {
-    tick, boot, refresh, get state() { return st; }, get phase() { return phase; }, layers, label, tail,
+    tick, boot, refresh, setPalette, get state() { return st; }, get phase() { return phase; }, layers, label, tail,
     frame(dt, scale, w, h) { uni.uTime.value += dt; uni.uScale.value = scale; if (w && h) uni.uRes.value.set(w, h); },
   };
 }

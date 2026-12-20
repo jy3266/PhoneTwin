@@ -12,11 +12,11 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b1016);
+scene.background = new THREE.Color(0x000000);   // black and white page: the scan's own colours are the only colour
 const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 500);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-const grid = new THREE.GridHelper(20, 20, 0x2a3a4a, 0x16212c);
+const grid = new THREE.GridHelper(20, 20, 0x3a3a3a, 0x1c1c1c);
 scene.add(grid);
 
 const pointMat = new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true });
@@ -80,15 +80,18 @@ const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 function addMarks(meta) {
   clearMarks();
   if (!meta) return;
-  const disc = (p, color, name) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), new THREE.MeshBasicMaterial({ color }));
+  // A = white with two rings, B = grey with one ring (as in the phone apps; no colour)
+  const disc = (p, color, name, rings) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(rings > 1 ? 0.05 : 0.035, 16, 12), new THREE.MeshBasicMaterial({ color }));
     m.position.copy(p); marks.add(m);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.13, 40), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-    ring.rotation.x = -Math.PI / 2; ring.position.copy(p).y += 0.005; marks.add(ring);
+    for (let k = 0; k < rings; k++) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.1 + k * 0.06, 0.125 + k * 0.06, 40), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+      ring.rotation.x = -Math.PI / 2; ring.position.copy(p).y += 0.005; marks.add(ring);
+    }
     label(name, p.clone().add(new THREE.Vector3(0, 0.12, 0)), 'mark');
   };
-  if (Array.isArray(meta.a)) disc(v3(meta.a), 0x34d466, 'A');
-  if (Array.isArray(meta.b)) disc(v3(meta.b), 0x4d7cff, 'B');
+  if (Array.isArray(meta.a)) disc(v3(meta.a), 0xffffff, 'A', 2);
+  if (Array.isArray(meta.b)) disc(v3(meta.b), 0xa8a8a8, 'B', 1);
   if (Array.isArray(meta.a) && Array.isArray(meta.b)) {
     const g = new THREE.BufferGeometry().setFromPoints([v3(meta.a).setY(meta.a[1] + 0.01), v3(meta.b).setY(meta.b[1] + 0.01)]);
     marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffffff })));
@@ -97,13 +100,13 @@ function addMarks(meta) {
   for (const o of meta.objects || []) {
     const p = v3(o.c), r = o.r || 0.25;
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfacc15, wireframe: true, transparent: true, opacity: 0.6 }));
+      new THREE.MeshBasicMaterial({ color: 0xe0e0e0, wireframe: true, transparent: true, opacity: 0.5 }));
     m.position.copy(p); marks.add(m);
     label(o.name || `사물 ${o.id}`, p.clone().add(new THREE.Vector3(0, r, 0)), 'obj');
   }
   for (const it of meta.ai || []) {
     const p = v3(it.c), r = it.r || 0.4;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.012, 8, 48), new THREE.MeshBasicMaterial({ color: 0x67e8f9 }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.012, 8, 48), new THREE.MeshBasicMaterial({ color: 0xbdbdbd }));
     ring.rotation.x = Math.PI / 2; ring.position.copy(p); marks.add(ring);
     label(it.name || it.label, p.clone().add(new THREE.Vector3(0, r * 0.5 + 0.05, 0)));
   }
@@ -120,7 +123,7 @@ function addShapes(file) {
   for (const c of file.collisions) {
     if (!c.cells.length) continue;
     const v = c.voxel > 0.001 ? c.voxel : file.voxel;   // a shape may have its own, finer grid
-    const n = c.cells.length / 3, mesh = new THREE.InstancedMesh(cube, new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.28, depthWrite: false }), n);
+    const n = c.cells.length / 3, mesh = new THREE.InstancedMesh(cube, new THREE.MeshBasicMaterial({ color: 0xd8d8d8, transparent: true, opacity: 0.22, depthWrite: false }), n);
     for (let i = 0; i < n; i++) { m.makeScale(v, v, v).setPosition((c.cells[i * 3] + 0.5) * v, (c.cells[i * 3 + 1] + 0.5) * v, (c.cells[i * 3 + 2] + 0.5) * v); mesh.setMatrixAt(i, m); }
     mesh.computeBoundingSphere(); marks.add(mesh);
     const b = shapeBox(c, v);
@@ -134,10 +137,10 @@ function showCloud(buffer, meta, name, shapes = null) {
   const geom = loader.parse(buffer);
   if (!geom.getAttribute('position') || geom.getAttribute('position').count === 0) throw new Error('점이 없는 PLY입니다');
   if (!geom.getAttribute('color')) {
-    // no colours: shade by height
+    // no colours: grey by height (the page has no colour of its own)
     const p = geom.getAttribute('position'); geom.computeBoundingBox();
-    const { min, max } = geom.boundingBox, c = new Float32Array(p.count * 3), col = new THREE.Color();
-    for (let i = 0; i < p.count; i++) { col.setHSL(0.6 - 0.6 * (p.getY(i) - min.y) / Math.max(1e-6, max.y - min.y), 0.7, 0.55); col.toArray(c, i * 3); }
+    const { min, max } = geom.boundingBox, c = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) c.fill(0.3 + 0.6 * (p.getY(i) - min.y) / Math.max(1e-6, max.y - min.y), i * 3, i * 3 + 3);
     geom.setAttribute('color', new THREE.BufferAttribute(c, 3));
   }
   if (cloud) { scene.remove(cloud); cloud.geometry.dispose(); }
@@ -243,11 +246,11 @@ function tracker(color) {
   g.traverse((o) => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 10; });
   return g;
 }
-const phoneMark = tracker(0x22d3ee), espMark = tracker(0xe879f9);
+const phoneMark = tracker(0xc8c8c8), espMark = tracker(0x6e6e6e);   // light grey = phone, dark grey = ESP32
 const state = { phoneAt: 0, espAt: 0, hapAt: 0, audAt: 0, audValid: false, audSource: '', peers: '', espNote: '' };
 
 // ---------------------------------------------------------------- audience: PTU1 from Unreal, else the phone / ESP32 marker
-const AUD = 0xfb923c;
+const AUD = 0xffffff;   // the audience: white
 const audience = { group: tracker(AUD), target: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), pos: null, from: '' };
 audience.group.children[0].scale.setScalar(1.5);
 const onTop = (m) => { m.depthTest = false; m.transparent = true; return m; };
@@ -307,7 +310,7 @@ function updateAudience() {
     const d = o.cells ? shapeDistance(o.cells, o.voxel, p.x, 0, p.z, true) : Math.max(0, Math.hypot(o.c.x - p.x, o.c.z - p.z) - o.r);
     const prox = Math.max(0, 1 - d / 2);   // 1 at the object, 0 from 2 m
     pos.set([p.x, fy + 0.02, p.z, o.c.x, fy + 0.02, o.c.z], i * 6);
-    c.setRGB(1, 0.85 - 0.6 * prox, 0.25 - 0.15 * prox).toArray(col, i * 6); c.toArray(col, i * 6 + 3);
+    c.setScalar(0.35 + 0.65 * prox).toArray(col, i * 6); c.toArray(col, i * 6 + 3);   // grey far away, white up close
     tmp.set((p.x + o.c.x) / 2, fy + 0.05, (p.z + o.c.z) / 2).project(camera);
     const el = distLabels[i], show = tmp.z < 1 && Math.abs(tmp.x) < 1.1 && Math.abs(tmp.y) < 1.1;
     el.style.display = show ? '' : 'none';
@@ -385,7 +388,7 @@ function onLine(line) {
     const i = Math.max(0, Math.min(255, +f[3])) / 255, contact = f[4] === '1', obj = +f[5], mm = +f[6];
     $('liveHud').hidden = false;
     const bar = $('liveBar'); bar.style.width = `${Math.round(i * 100)}%`; bar.classList.toggle('contact', contact);
-    $('liveText').textContent = `${contact ? '▶ 접촉' : '근접'} · 세기 ${Math.round(i * 100)}% · ${mm < 0 ? '범위 밖' : (mm / 10).toFixed(1) + ' cm'}${obj > 0 ? ' · 사물 ' + obj : obj === 0 ? ' · 스캔 표면' : ''}`;
+    $('liveText').textContent = `${contact ? '▶\uFE0E 접촉' : '근접'} · 세기 ${Math.round(i * 100)}% · ${mm < 0 ? '범위 밖' : (mm / 10).toFixed(1) + ' cm'}${obj > 0 ? ' · 사물 ' + obj : obj === 0 ? ' · 스캔 표면' : ''}`;
     state.hapAt = now;
   } else if (line.startsWith('PTR1,peers,')) state.peers = line.slice(11);
 }

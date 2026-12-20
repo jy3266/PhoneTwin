@@ -68,7 +68,7 @@ try {
   check('vibration settings stored on the shape', s.haptic === 'tick' && s.range === 0.12 && s.gain === 0.6, s);
   // preview: far = nothing, close = strong; the tick pattern makes it come and go
   const sample = async (d) => { await page.$eval('#hapticAt', (el, v) => { el.value = String(v); el.dispatchEvent(new Event('input')); }, d); await sleep(700);
-    return page.evaluate(() => { const g = document.getElementById('hapticCanvas').getContext('2d'); const x = 10 + 2, w = 600 - 24; let lit = 0; const px = g.getImageData(x, 160, w, 1).data; for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] > 90 && px[i + 1] < 140) lit++; return lit / w; }); };
+    return page.evaluate(() => { const g = document.getElementById('hapticCanvas').getContext('2d'); const x = 10 + 2, w = 600 - 24; let lit = 0; const px = g.getImageData(x, 160, w, 1).data; for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - 140) < 14 && Math.abs(px[i + 1] - 140) < 14 && Math.abs(px[i + 2] - 140) < 14) lit++; return lit / w; }); };
   const far = await sample(0.2);
   const nearSamples = []; for (let i = 0; i < 6; i++) nearSamples.push(await sample(0.02));
   check('preview: nothing beyond the start distance', far < 0.02, far);

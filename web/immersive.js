@@ -2,7 +2,9 @@
 // away from them. The audience comes from the relay (PTU1 from Unreal > PTP1 phone > PTE1 ESP32, PROTOCOL.md §3).
 // While the system is connected only the real person moves it (it waits in place before the walking test);
 // without a system a slow demo walk plays, and W A S D / arrow keys / a click or tap on the floor walk by hand.
-// On phones the ✋ button turns the view with the hand holding the phone (deviceorientation); touch drags look around.
+// Black and white by default (2026-12-21): the scan's own colours near the audience are the only colour; 색 → 컬러 brings back
+// the earlier look (blue dust, gold waves, blue / purple trails).
+// On phones the 손 button turns the view with the hand holding the phone (deviceorientation); touch drags look around.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
@@ -68,6 +70,7 @@ const uniforms = {
   uTime: { value: 0 }, uAud: { value: new THREE.Vector3() }, uRadius: { value: 1.6 }, uScatter: { value: 0.6 },
   uSize: { value: 0.014 }, uScale: { value: 500 }, uMode: { value: 1 }, uWave: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 99)) }, uWaveAmp: { value: [0, 0, 0, 0] }, uGain: { value: 1 }, uDim: { value: 1 },
   uMem: { value: memTex }, uMemRect: { value: memRect }, uFloor: { value: 0 },
+  uGhost: { value: new THREE.Vector3(0.62, 0.62, 0.62) }, uWaveCol: { value: new THREE.Vector3(1, 1, 1) },   // tints: see applyTone
 };
 const pointMat = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, blending: THREE.NormalBlending,
@@ -75,6 +78,7 @@ const pointMat = new THREE.ShaderMaterial({
     attribute vec3 aColor;
     attribute float aRand;
     uniform float uTime, uRadius, uScatter, uSize, uScale, uMode, uFloor;
+    uniform vec3 uGhost, uWaveCol;
     uniform vec4 uWave[4];      // xyz = where a collision was touched, w = seconds since (99 = none)
     uniform float uWaveAmp[4];
     uniform vec3 uAud;
@@ -110,8 +114,8 @@ const pointMat = new THREE.ShaderMaterial({
       float sz = uSize * mix(0.6, 1.0, lit) * (1.0 + wave * 0.9);
       gl_PointSize = clamp(sz * uScale / -mv.z, 1.0, 22.0);
       float grey = dot(aColor, vec3(0.299, 0.587, 0.114));
-      vec3 ghost = vec3(0.45, 0.62, 1.0) * (0.35 + grey);
-      vCol = mix(ghost, aColor * 1.1, lit) + vec3(1.0, 0.78, 0.4) * wave * 0.45;   // touch waves are warm gold
+      vec3 ghost = uGhost * (0.35 + grey);                                   // far dust: grey (흑백) or blue (컬러)
+      vCol = mix(ghost, aColor * 1.1, lit) + uWaveCol * wave * 0.45;        // touch waves: white (흑백) or warm gold (컬러)
       float tw = 0.65 + 0.35 * sin(uTime * (1.2 + aRand * 3.0) + aRand * 50.0);
       float farA = (uMode > 1.5 ? 0.30 : 0.10) * tw * (1.0 - smoothstep(uRadius, uRadius * 5.0, d) * 0.6);
       vA = mix(farA, 1.0, lit) * smoothstep(0.2, 0.7, -mv.z);   // no huge dots right against the lens
@@ -132,28 +136,32 @@ let floorY = 0, bounds = new THREE.Box3(new THREE.Vector3(-2, 0, -2), new THREE.
 let meta = null;
 
 // ---------------------------------------------------------------- audience glow
-function glowTexture() {
+function glowTexture(mono) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d'), grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.25, 'rgba(180,235,255,.55)'); grd.addColorStop(1, 'rgba(120,180,255,0)');
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  if (mono) { grd.addColorStop(0.25, 'rgba(225,225,225,.55)'); grd.addColorStop(1, 'rgba(170,170,170,0)'); }
+  else { grd.addColorStop(0.25, 'rgba(180,235,255,.55)'); grd.addColorStop(1, 'rgba(120,180,255,0)'); }
   g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(c);
 }
-const glowTex = glowTexture();
+const glowTexes = { mono: glowTexture(true), color: glowTexture(false) };
+const glowTex = glowTexes.mono;
 // the audience is a butterfly made of light: glowing wings that beat faster as the person walks, a soft body glow,
 // and a trail of light dust falling behind it
 const me = new THREE.Group(); scene.add(me);
-function wingTexture() {
+function wingTexture(mono) {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
   // u = out along the wing (0 = body), v = front-back; light pours out from the body
   const grd = g.createRadialGradient(0, 128, 6, 0, 128, 270);
-  grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.22, 'rgba(190,245,255,.95)');
-  grd.addColorStop(0.55, 'rgba(120,170,255,.75)'); grd.addColorStop(0.85, 'rgba(170,110,255,.6)'); grd.addColorStop(1, 'rgba(255,200,120,.7)');
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  if (mono) { grd.addColorStop(0.22, 'rgba(235,235,235,.95)'); grd.addColorStop(0.55, 'rgba(175,175,175,.75)'); grd.addColorStop(0.85, 'rgba(125,125,125,.6)'); grd.addColorStop(1, 'rgba(210,210,210,.7)'); }
+  else { grd.addColorStop(0.22, 'rgba(190,245,255,.95)'); grd.addColorStop(0.55, 'rgba(120,170,255,.75)'); grd.addColorStop(0.85, 'rgba(170,110,255,.6)'); grd.addColorStop(1, 'rgba(255,200,120,.7)'); }
   g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgba(10,20,50,.45)'; g.lineWidth = 3;   // veins
+  g.strokeStyle = mono ? 'rgba(0,0,0,.45)' : 'rgba(10,20,50,.45)'; g.lineWidth = 3;   // veins
   for (let i = 0; i < 7; i++) { const a = -1.1 + i * 0.36; g.beginPath(); g.moveTo(0, 128); g.quadraticCurveTo(110 * Math.cos(a), 128 + 90 * Math.sin(a), 260 * Math.cos(a), 128 + 260 * Math.sin(a)); g.stroke(); }
-  g.fillStyle = 'rgba(255,240,200,.9)';   // bright spots near the rim
+  g.fillStyle = mono ? 'rgba(255,255,255,.9)' : 'rgba(255,240,200,.9)';   // bright spots near the rim
   for (const [x, y, r] of [[190, 70, 9], [215, 120, 6], [170, 190, 8], [120, 222, 6]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
@@ -169,7 +177,8 @@ function wingGeometry(points) {
 // right wings (x > 0); the left ones are mirrored. Units: metres, about 36 cm wingspan.
 const foreGeo = wingGeometry([[0, 0.015], [0.05, 0.06], [0.13, 0.13], [0.18, 0.11], [0.2, 0.06], [0.15, 0.0], [0.1, -0.01], [0.06, -0.015], [0.02, -0.01], [0, -0.005]]);
 const hindGeo = wingGeometry([[0, -0.005], [0.05, -0.01], [0.12, -0.03], [0.12, -0.08], [0.11, -0.13], [0.05, -0.14], [0.03, -0.1], [0.015, -0.07], [0.005, -0.04], [0, -0.02]]);
-const wingMat = new THREE.MeshBasicMaterial({ map: wingTexture(), transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
+const wingTexes = { mono: wingTexture(true), color: wingTexture(false) };
+const wingMat = new THREE.MeshBasicMaterial({ map: wingTexes.mono, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
 const butterfly = new THREE.Group(); butterfly.scale.setScalar(0.75); me.add(butterfly);
 const wings = [];
 for (const side of [1, -1]) {
@@ -177,9 +186,9 @@ for (const side of [1, -1]) {
   const fore = new THREE.Mesh(foreGeo, wingMat), hind = new THREE.Mesh(hindGeo, wingMat);
   pivot.add(fore, hind); wings.push({ pivot, hind, side });
 }
-const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.075, 4, 8), new THREE.MeshBasicMaterial({ color: 0xfff4dc, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.075, 4, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
 body.rotation.x = Math.PI / 2; butterfly.add(body);
-const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: 0xcfefff }));
+const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: 0xffffff }));
 orb.scale.setScalar(0.22); butterfly.add(orb);
 // light dust: a ring buffer of glowing specks dropped behind the butterfly, sinking and fading
 const DUST = 90, dustPos = new Float32Array(DUST * 3), dustCol = new Float32Array(DUST * 3), dustAge = new Float32Array(DUST).fill(99), dustVel = new Float32Array(DUST * 3);
@@ -215,12 +224,37 @@ function animateButterfly(dt, t, p, dir) {
     dustAge[i] += dt;
     const k = Math.max(0, 1 - dustAge[i] / 2.4);
     for (let a = 0; a < 3; a++) dustPos[i * 3 + a] += dustVel[i * 3 + a] * dt;
-    dustCol[i * 3] = k * (0.7 + 0.3 * k); dustCol[i * 3 + 1] = k * 0.9; dustCol[i * 3 + 2] = k;   // white-gold to blue, then gone
+    if (tone.mono) dustCol.fill(k * (0.7 + 0.3 * k), i * 3, i * 3 + 3);   // white, then gone
+    else { dustCol[i * 3] = k * (0.7 + 0.3 * k); dustCol[i * 3 + 1] = k * 0.9; dustCol[i * 3 + 2] = k; }   // white-gold to blue, then gone
   }
   dustGeo.attributes.position.needsUpdate = true; dustGeo.attributes.color.needsUpdate = true;
 }
-const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.18, color: 0x88ccff }));
+const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.18, color: 0xbfbfbf }));
 pool.rotation.x = -Math.PI / 2; scene.add(pool);
+
+// ---------------------------------------------------------------- 색: 흑백 (default) or 컬러 (the earlier look)
+const tone = { mono: true };
+function heightColours(pos, b, mono) {
+  const n = pos.count, c = new Float32Array(n * 3), cc = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const h = (pos.getY(i) - b.min.y) / Math.max(1e-6, b.max.y - b.min.y);
+    if (mono) c.fill(0.35 + 0.5 * h, i * 3, i * 3 + 3); else { cc.setHSL(0.58 - 0.4 * h, 0.6, 0.6); cc.toArray(c, i * 3); }
+  }
+  return c;
+}
+function applyTone(mono) {
+  tone.mono = mono;
+  document.body.classList.toggle('color', !mono);
+  uniforms.uGhost.value.set(...(mono ? [0.62, 0.62, 0.62] : [0.45, 0.62, 1.0]));
+  uniforms.uWaveCol.value.set(...(mono ? [1, 1, 1] : [1.0, 0.78, 0.4]));
+  const glow = mono ? glowTexes.mono : glowTexes.color;
+  wingMat.map = mono ? wingTexes.mono : wingTexes.color; wingMat.needsUpdate = true;
+  for (const m of [orb.material, pool.material, dust.material]) { m.map = glow; m.needsUpdate = true; }
+  body.material.color.setHex(mono ? 0xffffff : 0xfff4dc); orb.material.color.setHex(mono ? 0xffffff : 0xcfefff); pool.material.color.setHex(mono ? 0xbfbfbf : 0x88ccff);
+  if (cloud && cloud.userData.synthetic) { const p = cloud.geometry.getAttribute('position'); cloud.geometry.getAttribute('aColor').array.set(heightColours(p, bounds, mono)); cloud.geometry.getAttribute('aColor').needsUpdate = true; }
+  trails.setPalette(mono);   // (called only once the trails exist)
+  $('tone')?.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.v === 'mono') === mono));
+}
 
 // ---------------------------------------------------------------- loading scans
 const loader = new PLYLoader();
@@ -231,11 +265,8 @@ function showCloud(buffer, m) {
   const n = pos.count;
   geom.computeBoundingBox(); bounds = geom.boundingBox.clone();
   let col = geom.getAttribute('color');
-  if (!col) {
-    const c = new Float32Array(n * 3), cc = new THREE.Color();
-    for (let i = 0; i < n; i++) { cc.setHSL(0.58 - 0.4 * (pos.getY(i) - bounds.min.y) / Math.max(1e-6, bounds.max.y - bounds.min.y), 0.6, 0.6); cc.toArray(c, i * 3); }
-    col = new THREE.BufferAttribute(c, 3);
-  }
+  const synthetic = !col;   // a PLY without colours: shaded by height (grey, or blue to violet in 컬러)
+  if (synthetic) col = new THREE.BufferAttribute(heightColours(pos, bounds, tone.mono), 3);
   const rnd = new Float32Array(n);
   for (let i = 0; i < n; i++) { const x = Math.sin(i * 12.9898) * 43758.5453; rnd[i] = x - Math.floor(x); }
   const g = new THREE.BufferGeometry();
@@ -243,7 +274,7 @@ function showCloud(buffer, m) {
   g.boundingSphere = new THREE.Sphere(bounds.getCenter(new THREE.Vector3()), bounds.getSize(new THREE.Vector3()).length());
   geom.dispose();
   if (cloud) { scene.remove(cloud); cloud.geometry.dispose(); }
-  cloud = new THREE.Points(g, pointMat); cloud.frustumCulled = false; scene.add(cloud);
+  cloud = new THREE.Points(g, pointMat); cloud.frustumCulled = false; cloud.userData.synthetic = synthetic; scene.add(cloud);
 
   meta = m;
   floorY = m && Array.isArray(m.a) ? m.a[1] : bounds.min.y;
@@ -504,7 +535,7 @@ async function setHand(on) {
   if (on) {
     addEventListener('deviceorientation', onOrientation);
     look.yawOff = 0; look.pitchOff = 0;
-    toast('✋ 휴대폰을 돌리고 기울이는 대로 봅니다 · 두 번 탭 = 정면');
+    toast('손으로 보기: 휴대폰을 돌리고 기울이는 대로 봅니다 · 두 번 탭 = 정면');
     setTimeout(() => { if (gyro.on && !gyro.has) toast('이 기기에서는 방향 센서 값이 오지 않습니다'); }, 1500);
   } else {
     removeEventListener('deviceorientation', onOrientation);
@@ -612,6 +643,7 @@ function seg(id, fn) {
   }));
 }
 seg('look', (v) => { uniforms.uMode.value = +v; });
+seg('tone', (v) => { applyTone(v === 'mono'); try { localStorage.setItem('ptImmersiveTone', v); } catch (err) { /* storage blocked */ } });
 seg('cam', (v) => {
   opts.camMode = v; controls.enabled = v === 'orbit';
   if (v === 'orbit') {   // start from a view of the whole room
@@ -704,12 +736,12 @@ function frame() {
 setInterval(() => {
   const age = (t) => (t ? `${((performance.now() - t) / 1000).toFixed(1)}초 전` : '없음');
   $('status').textContent = info.error || `${info.loading ? '불러오는 중… ' : ''}${info.scan} · ${info.points.toLocaleString('ko-KR')}점 · ${fps} fps
-관객: ${info.from}${gyro.on ? ' · ✋ 손으로 보기' : ''} · 콜리전 ${info.shapes || 0}개${info.touched && performance.now() - info.touchedAt < 3000 ? ` · 닿음: ${info.touched} 〰` : ''}
+관객: ${info.from}${gyro.on ? ' · 손으로 보기' : ''} · 콜리전 ${info.shapes || 0}개${info.touched && performance.now() - info.touchedAt < 3000 ? ` · 닿음: ${info.touched} 〰` : ''}
 릴레이: ${wsState}${live.peers ? ' · ' + live.peers : ''} · 언리얼 ${age(live.unrealAt)}${live.unrealAt && !live.unrealValid ? '(걷기 테스트 전)' : ''} · 휴대폰 ${age(live.phoneAt)} · UWB ${age(live.espAt)}`;
 }, 300);
 
 // ---------------------------------------------------------------- visitors' trails of light (sign in, start, end)
-// on-site = the real person the system tracks (blue), web = walking here in the browser (purple)
+// on-site = the real person the system tracks (white / blue), web = walking here in the browser (dashed grey / purple)
 const trails = createTrails({
   scene, $, toast, roomToScan, room: relayConfig().room,
   getMeta: () => meta, getFloorY: () => floorY, getScan: () => info.scan,
@@ -729,10 +761,14 @@ function onPhase(p) {
   if (p === 'explore') $('panel').classList.add('hidden');
 }
 
+{ // ?color=1 or the last choice: the earlier colour look; otherwise black and white
+  const q = new URLSearchParams(location.search); let saved = null; try { saved = localStorage.getItem('ptImmersiveTone'); } catch (err) { saved = null; }
+  applyTone(!(q.get('color') === '1' || (q.get('color') !== '0' && saved === 'color')));
+}
 new ResizeObserver(resize).observe(stage);
 resize();
 renderer.setAnimationLoop(frame);
-window.__immersive = { camera, gyro, look, info, touch, get systemOn() { return systemOn(performance.now()); }, onLine, setHand, uniforms, butterfly, wings, walker, me, get shapes() { return shapes; }, startWave, trails };   // for automated checks
+window.__immersive = { camera, gyro, look, info, touch, get systemOn() { return systemOn(performance.now()); }, onLine, setHand, uniforms, butterfly, wings, walker, me, get shapes() { return shapes; }, startWave, trails, applyTone, tone };   // for automated checks
 loadIndex();
 trails.boot();
 if ((window.PHONETWIN_RELAY || {}).auto !== false) connect();
