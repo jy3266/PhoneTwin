@@ -41,8 +41,9 @@ public:
 		const bool bA = SaveMaterial(PhoneTwin::ImmersiveMaterialPath(), &PhoneTwin::BuildImmersiveMaterial);   // /Game/PhoneTwinRuntime/M_PhoneTwinImmersive
 		const bool bB = SaveMaterial(PhoneTwin::ExhSurfaceMaterialPath(), &PhoneTwin::BuildExhSurfaceMaterial);
 		const bool bC = SaveMaterial(PhoneTwin::ExhDustMaterialPath(), &PhoneTwin::BuildExhDustMaterial);
+		const bool bD = SaveMaterial(PhoneTwin::ExhPointsMaterialPath(), &PhoneTwin::BuildExhPointsMaterial);   // the point cloud under dust
 		UE_LOG(LogPhoneTwinEditor, Display, TEXT("immersive material %s"), bA ? TEXT("saved") : TEXT("NOT saved"));
-		UE_LOG(LogPhoneTwinEditor, Display, TEXT("exhibition materials %s"), bB && bC ? TEXT("saved") : TEXT("NOT saved"));
+		UE_LOG(LogPhoneTwinEditor, Display, TEXT("exhibition materials %s"), bB && bC && bD ? TEXT("saved") : TEXT("NOT saved"));
 	}
 
 	bool SaveMaterial(const FString& Path, UMaterial* (*Build)(UObject*, FName, EObjectFlags))

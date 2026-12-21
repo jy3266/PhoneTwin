@@ -270,6 +270,9 @@ void APhoneTwinScanActor::BeginPlay()
 		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinRoute="), Route)) UwbRoute = Route.StartsWith(TEXT("d"), ESearchCase::IgnoreCase) ? EPhoneTwinUwbRoute::Direct : EPhoneTwinUwbRoute::TouchDesigner;
 		if (FParse::Param(FCommandLine::Get(), TEXT("PhoneTwinExhibition"))) bExhibitionMode = true;
 		if (FParse::Param(FCommandLine::Get(), TEXT("PhoneTwinExhPreview"))) bExhPreview = true;   // tests: every shape uncovered
+		FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinExhFill="), ExhFillMode);              // tests: 0 no made points, 2 made points lit white
+		ExhFillMode = FMath::Clamp(ExhFillMode, 0, 2);
+		{ int32 Pts = 1; if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinExhPoints="), Pts)) bExhPointCloud = Pts != 0; }   // 0 = the solid shapes
 		if (FParse::Param(FCommandLine::Get(), TEXT("NoPhoneTwinRelay"))) bUseRelay = false;
 		FString Src;   // -PhoneTwinSource=phone|uwb
 		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinSource="), Src)) Source = Src.StartsWith(TEXT("p"), ESearchCase::IgnoreCase) ? EPhoneTwinSource::Phone : EPhoneTwinSource::Esp32;   // tests: nothing reaches the real relay (visitor trails)
@@ -1242,6 +1245,7 @@ void APhoneTwinScanActor::TickLight(float DeltaSeconds)
 	Reveal = FMath::FInterpConstantTo(Reveal, bTracking ? 1.f : 0.f, DeltaSeconds, 1.f);
 	if (Trail.IsValid()) Trail->Update(DeltaSeconds, FVector2f(RevealCenter.X, RevealCenter.Y), RevealRadius, TrailSeconds, bTracking);
 	if (UsingShaderLook()) { TrailUploadTimer += DeltaSeconds; TickShaderLook(); return; }
+	if (UsingExhPoints()) return;   // the exhibition's point material draws the scan as loaded
 	if (!bLightUp || !LightBase.IsValid() || bLightPending || LightBuffers.Num() < 2) return;
 	if ((LightTimer += DeltaSeconds) < 1.0 / LightRateHz) return;
 	LightTimer = 0;
@@ -1326,7 +1330,7 @@ void APhoneTwinScanActor::OnLightBuilt(int32 Buffer, uint32 Gen, float Ms, int32
 	LightMs = Ms;
 	const double Now = FPlatformTime::Seconds();
 	if (Now - LightLogTime > 10.0) { LightLogTime = Now; UE_LOG(LogPhoneTwin, Log, TEXT("light frame: %d points, %.1f ms (colours %.1f ms) (reveal %.2f) · game %.1f fps"), Num, Ms, LightBuildMs, Reveal, 1.0 / FMath::Max(1e-4, FApp::GetDeltaTime())); }
-	if (Buffer < 0 || Gen != LightGen || !bLightUp || !LightBuffers.IsValidIndex(Buffer)) return;
+	if (Buffer < 0 || Gen != LightGen || !bLightUp || !LightBuffers.IsValidIndex(Buffer) || UsingExhPoints()) return;
 	Cloud->SetPointCloud(LightBuffers[Buffer]);
 	ApplyLook();
 	LightNext = 1 - Buffer;
@@ -1336,8 +1340,9 @@ void APhoneTwinScanActor::SetPointSize(float NewSize)
 {
 	PointSize = FMath::Clamp(NewSize, .05f, 20.f);
 	const bool bSmall = bLightUp && Look != EPhoneTwinLook::Classic;   // the web draws fine grains with dark gaps between them
-	const float Size = PointSize * (bSmall ? ImmersivePointScale : 1.f);
+	const float Size = PointSize * (UsingExhPoints() ? ExhPointScale : bSmall ? ImmersivePointScale : 1.f);
 	if (Cloud && Cloud->PointSize != Size) { Cloud->PointSize = Size; Cloud->MarkRenderStateDirty(); }
+	if (ExhFillCloud && ExhFillCloud->PointSize != Size) { ExhFillCloud->PointSize = Size; ExhFillCloud->MarkRenderStateDirty(); }
 }
 
 void APhoneTwinScanActor::UpdateOverview(float DeltaSeconds)
@@ -1589,6 +1594,7 @@ void APhoneTwinScanActor::ApplyScan(const FString& Id, TSharedPtr<FPhoneTwinLoad
 	LightGen++; LightTimer = 1e9;
 	Cloud->SetPointCloud(PC);
 	if (LookMID && Cloud->GetMaterial(0) != LookMID) Cloud->SetMaterial(0, LookMID);
+	if (bExhibitionMode) { ExhScanData = nullptr; ExhSetupCloudLook(); }   // the exhibition's point material (or the cloud hidden behind the solid shapes)
 	Cloud->ScalingMethod = PointScaling;
 	Cloud->SetPointShape(bRoundPoints ? ELidarPointCloudSpriteShape::Circle : ELidarPointCloudSpriteShape::Square);
 	SetPointSize(PointSize);

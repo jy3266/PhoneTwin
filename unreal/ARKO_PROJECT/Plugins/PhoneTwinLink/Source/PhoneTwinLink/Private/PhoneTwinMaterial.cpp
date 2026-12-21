@@ -282,8 +282,77 @@ B *= saturate((length(P - Cam) - 40.0) / 70.0);
 return float3(1, 1, 1) * B * Disc;
 )HLSL");
 
+	// The point cloud under dust (scan points and the points made in its holes). C = point colour (bytes / 255, as the web
+	// draws them), P = world position of the sprite (no offsets), Org = cloud origin + yaw (to the actor frame, cm).
+	// Reveal atlas: the z slices of the dust grid side by side, R = cleared now, G = ever. RV0 = (grid min xyz, cell cm),
+	// RV1 = (n xyz, tiles across), RV2 = (atlas w, h, -, -). EA = (review 0..1, time, preview 0..1, highlight made points 0..1),
+	// EB = (dust far, dust lit gain, colour gain, edge glow), EL = (light xyz actor frame, light radius cm),
+	// EH = (made points 0/1, visitor fade 0..1, dust stir cm, colour gamma). Stage 0 = emissive, 1 = world position offset.
+	static const TCHAR* GExhPointsCode = TEXT(R"HLSL(
+float cy = cos(Org.w), sy = sin(Org.w);
+float3 d0 = P - Org.xyz;
+float3 L = float3(cy * d0.x + sy * d0.y, -sy * d0.x + cy * d0.y, d0.z);
+float3 C0 = C.rgb;
+float T = EA.y;
+float3 q = floor(C0 * 255.0 + 0.5);
+float Rnd = frac(sin(dot(q, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+float Rnd2 = frac(sin(dot(q, float3(39.346, 11.135, 83.155))) * 24634.6345);
+float2 Rv = float2(0, 0);
+float3 Nn = RV1.xyz;
+float3 g = (L - RV0.xyz) / max(RV0.w, 0.01) - 0.5;
+if (RV2.x > 0.5 && g.x > -1.0 && g.y > -1.0 && g.z > -1.0 && g.x < Nn.x && g.y < Nn.y && g.z < Nn.z)
+{
+	g = clamp(g, float3(0, 0, 0), Nn - 1.0);
+	float z0 = floor(g.z); float fz = g.z - z0; float z1 = min(z0 + 1.0, Nn.z - 1.0);
+	float TX = max(RV1.w, 1.0);
+	float2 T0 = float2(z0 - TX * floor(z0 / TX), floor(z0 / TX));
+	float2 T1 = float2(z1 - TX * floor(z1 / TX), floor(z1 / TX));
+	float2 xy = g.xy + 0.5;
+	float4 Sa = Rev.SampleLevel(RevSampler, (T0 * Nn.xy + xy) / RV2.xy, 0);
+	float4 Sb = Rev.SampleLevel(RevSampler, (T1 * Nn.xy + xy) / RV2.xy, 0);
+	Rv = lerp(float2(Sa.r, Sa.g), float2(Sb.r, Sb.g), fz);
+}
+float Grain = 0; float Amp = 0.5; float Ws = 0;
+float3 X = L / 2.3;
+for (int o = 0; o < 2; o++)
+{
+	float3 I = floor(X); float3 Fr = frac(X); Fr = Fr * Fr * (3.0 - 2.0 * Fr);
+	float V = 0;
+	for (int k = 0; k < 8; k++)
+	{
+		float3 c = float3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+		float h = frac(sin(dot(I + c, float3(127.1, 311.7, 74.7))) * 43758.5453);
+		float3 w = lerp(1.0 - Fr, Fr, c);
+		V += h * w.x * w.y * w.z;
+	}
+	Grain += V * Amp; Ws += Amp; Amp *= 0.5; X = X * 2.13 + 17.3;
+}
+Grain /= Ws;
+float Pre = saturate(EA.z);
+float Rvm = max(lerp(Rv.x, Rv.y, saturate(EA.x)), Pre);
+float Thr = 0.16 + 0.6 * Grain;
+float M = smoothstep(Thr - 0.08, Thr + 0.08, Rvm);
+if (Stage > 0.5)
+{
+	float Td = T * 0.35 + Rnd * 6.2832;
+	float3 Off = float3(sin(Td * 1.3 + Rnd2 * 9.0), cos(Td * 1.1 + Rnd * 7.0), sin(Td * 0.8 + Rnd2 * 3.0)) * EH.z * (1.0 - M);
+	return float3(cy * Off.x - sy * Off.y, sy * Off.x + cy * Off.y, Off.z);
+}
+float Dl = length(L - EL.xyz) / max(1.0, EL.w);
+float Lit = exp(-Dl * Dl * 2.2) * EH.y;
+float Tw = 0.7 + 0.3 * sin(T * (0.5 + 1.3 * Rnd2) + Rnd * 40.0);
+float Lum = dot(C0, float3(0.299, 0.587, 0.114));
+float3 Dust = (0.55 + 0.45 * Rnd) * (0.65 + 0.5 * Lum) * (EB.x * Tw + Lit * EB.y) * float3(1, 1, 1);
+float3 Real = pow(saturate(C0), max(EH.w, 0.3)) * EB.z * (1.0 + 0.35 * Lit);
+float Edge = M * (1.0 - M) * 4.0 * step(0.02, Rvm) * (1.0 - Pre);
+float3 Col = lerp(Dust, Real, M) + float3(1, 1, 1) * Edge * EB.w * (0.5 + 0.5 * Lit);
+Col = lerp(Col, float3(1, 1, 1) * (0.3 + 0.7 * max(M, 0.3)), saturate(EA.w) * EH.x * 0.7);
+return max(Col, float3(0, 0, 0));
+)HLSL");
+
 	const TCHAR* ExhSurfaceMaterialPath() { return TEXT("/Game/PhoneTwinRuntime/M_PhoneTwinExhSurface.M_PhoneTwinExhSurface"); }
 	const TCHAR* ExhDustMaterialPath() { return TEXT("/Game/PhoneTwinRuntime/M_PhoneTwinExhDust.M_PhoneTwinExhDust"); }
+	const TCHAR* ExhPointsMaterialPath() { return TEXT("/Game/PhoneTwinRuntime/M_PhoneTwinExhPoints.M_PhoneTwinExhPoints"); }
 
 #if WITH_EDITOR
 	namespace
@@ -360,6 +429,42 @@ return float3(1, 1, 1) * B * Disc;
 		M->PostEditChange();
 		return M;
 	}
+
+	UMaterial* BuildExhPointsMaterial(UObject* Outer, FName Name, EObjectFlags Flags)
+	{
+		UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+		M->MaterialDomain = MD_Surface;
+		M->SetShadingModel(MSM_Unlit);
+		M->BlendMode = BLEND_Masked;
+		M->OpacityMaskClipValue = .5f;
+		M->TwoSided = true;
+		M->bUsedWithLidarPointCloud = true;
+		FGraph G{ M };
+		auto* VC = G.New<UMaterialExpressionVertexColor>();
+		auto* WP = G.New<UMaterialExpressionWorldPosition>();
+		WP->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;   // the point's own place, also in the pixel shader
+		auto* Tex = G.New<UMaterialExpressionTextureObjectParameter>();
+		Tex->ParameterName = TEXT("PT_Reveal");
+		Tex->Texture = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/Black.Black"));
+		Tex->SamplerType = SAMPLERTYPE_LinearColor;
+		const TArray<FGraph::FIn> In = { { TEXT("C"), VC, 0 }, { TEXT("P"), WP, 0 },
+			{ TEXT("Org"), G.Vec4(TEXT("PT_Org"), FLinearColor(0, 0, 0, 0)), 0 },
+			{ TEXT("RV0"), G.Vec4(TEXT("PT_RV0"), FLinearColor(0, 0, 0, 4)), 0 },
+			{ TEXT("RV1"), G.Vec4(TEXT("PT_RV1"), FLinearColor(1, 1, 1, 1)), 0 },
+			{ TEXT("RV2"), G.Vec4(TEXT("PT_RV2"), FLinearColor(0, 0, 0, 0)), 0 },
+			{ TEXT("Rev"), Tex, 0 },
+			{ TEXT("EA"), G.Vec4(TEXT("PT_EA"), FLinearColor(0, 0, 0, 0)), 0 },
+			{ TEXT("EB"), G.Vec4(TEXT("PT_EB"), FLinearColor(.06f, .6f, 1.1f, .6f)), 0 },
+			{ TEXT("EL"), G.Vec4(TEXT("PT_EL"), FLinearColor(0, 0, -1e5f, 170)), 0 },
+			{ TEXT("EH"), G.Vec4(TEXT("PT_EH"), FLinearColor(0, 0, .3f, 1)), 0 } };
+		UMaterialEditorOnlyData* Ed = M->GetEditorOnlyData();
+		Ed->EmissiveColor.Connect(0, G.Custom(GExhPointsCode, TEXT("PhoneTwinDustPoints"), In, 0));
+		Ed->WorldPositionOffset.Connect(0, G.Custom(GExhPointsCode, TEXT("PhoneTwinDustStir"), In, 1));
+		Ed->OpacityMask.Connect(4, VC);   // round points: the LiDAR vertex factory puts the circle in the vertex alpha
+		M->PreEditChange(nullptr);
+		M->PostEditChange();
+		return M;
+	}
 #endif
 
 	static UMaterialInterface* GetSavedOrBuilt(const TCHAR* Path, UMaterial* (*Build)(UObject*, FName, EObjectFlags), const TCHAR* TransientName, TWeakObjectPtr<UMaterialInterface>& Cached, bool& bTried)
@@ -396,6 +501,16 @@ return float3(1, 1, 1) * B * Disc;
 		return GetSavedOrBuilt(ExhDustMaterialPath(), &BuildExhDustMaterial, TEXT("M_PhoneTwinExhDust_Transient"), Cached, bTried);
 #else
 		return GetSavedOrBuilt(ExhDustMaterialPath(), nullptr, nullptr, Cached, bTried);
+#endif
+	}
+
+	UMaterialInterface* GetExhPointsMaterial()
+	{
+		static TWeakObjectPtr<UMaterialInterface> Cached; static bool bTried = false;
+#if WITH_EDITOR
+		return GetSavedOrBuilt(ExhPointsMaterialPath(), &BuildExhPointsMaterial, TEXT("M_PhoneTwinExhPoints_Transient"), Cached, bTried);
+#else
+		return GetSavedOrBuilt(ExhPointsMaterialPath(), nullptr, nullptr, Cached, bTried);
 #endif
 	}
 }

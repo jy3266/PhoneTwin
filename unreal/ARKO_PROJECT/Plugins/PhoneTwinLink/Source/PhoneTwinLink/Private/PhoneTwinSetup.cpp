@@ -172,7 +172,7 @@ public:
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Section(TEXT("모드 · 관객 · 스캔")) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("보여 주는 방식")),
 							Pair(Radio(&V.Mode, 0, TEXT("기본 (점구름)")), Radio(&V.Mode, 1, TEXT("전시 (Exhibition)")))) ]
-						+ SVerticalBox::Slot().AutoHeight().Padding(200, 0, 0, 4)[ Note(TEXT("전시: 어두운 방에 먼지가 날리고 관객은 빛이 됩니다. 사물은 스캔으로 만든 형태로 먼지에 덮여 있다가 손이 다가가면 카메라가 다가가며 먼지가 걷히고, 떠나면 다시 쌓입니다. 끝나면 머문 시간과 만진 사물이 보입니다. 실행 중 P로 전환.")) ]
+						+ SVerticalBox::Slot().AutoHeight().Padding(200, 0, 0, 4)[ Note(TEXT("전시: 어두운 방에 먼지가 날리고 관객은 빛이 됩니다. 스캔 점구름이 회색 먼지에 덮여 있다가 손이 다가가면 카메라가 다가가며 먼지가 걷혀 실제 색이 보이고, 떠나면 다시 쌓입니다. 스캔의 빈 곳은 사물 이름으로 예측한 형태에 점을 채웁니다. 끝나면 머문 시간과 만진 사물이 보입니다. 실행 중 P로 전환.")) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("관객을 움직이는 장치")),
 							Pair(Radio(&V.Source, 0, TEXT("휴대폰 앱")), Radio(&V.Source, 1, TEXT("UWB 태그 (라즈베리파이)")))) ]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[ Row(Label(TEXT("보여 줄 스캔")),

@@ -334,7 +334,8 @@ bool FPhoneTwinMaterialTest::RunTest(const FString&)
 	TestNotNull(TEXT("material for the actor"), GetImmersiveMaterial());
 	// exhibition: the dusty surface (lit) and the dust motes / visitor light (additive, offset in the vertex shader)
 	for (UMaterial* E : { BuildExhSurfaceMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestA")), RF_Transient),
-		BuildExhDustMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestB")), RF_Transient) })
+		BuildExhDustMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestB")), RF_Transient),
+		BuildExhPointsMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestC")), RF_Transient) })
 	{
 		FMaterialResource* ER = E ? E->GetMaterialResource(GMaxRHIFeatureLevel) : nullptr;
 		TestNotNull(TEXT("exhibition material resource"), ER);
@@ -345,7 +346,181 @@ bool FPhoneTwinMaterialTest::RunTest(const FString&)
 	}
 	TestNotNull(TEXT("exhibition surface material for the actor"), GetExhSurfaceMaterial());
 	TestNotNull(TEXT("exhibition dust material for the actor"), GetExhDustMaterial());
+	TestNotNull(TEXT("exhibition point material for the actor"), GetExhPointsMaterial());
 #endif
+	return true;
+}
+
+// exhibition as a point cloud: the holes of the scan filled on the predicted shape and in the floor, names guessed from
+// the points, and the dust over the room as a voxel grid laid out as the shader reads it
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhoneTwinExhFillTest, "PhoneTwin.ExhFill", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPhoneTwinExhFillTest::RunTest(const FString&)
+{
+	using namespace PhoneTwin;
+	// a 40 cm box standing 10 cm above the floor (centre z 30), as a mesh of 2 cm quads with outward normals
+	FExhMesh Box;
+	const FVector Ctr(0, 0, 30); const double H = 20;
+	for (int32 Ax = 0; Ax < 3; Ax++)
+		for (int32 Sg = -1; Sg <= 1; Sg += 2)
+		{
+			const FVector N = FVector(Ax == 0, Ax == 1, Ax == 2) * Sg;
+			const FVector U = FVector(Ax == 1, Ax == 2, Ax == 0), V = FVector::CrossProduct(N, U);
+			const int32 Steps = 20, B0 = Box.Pos.Num();
+			for (int32 j = 0; j <= Steps; j++) for (int32 i = 0; i <= Steps; i++)
+			{
+				Box.Pos.Add(Ctr + N * H + U * (-H + 2 * H * i / Steps) + V * (-H + 2 * H * j / Steps));
+				Box.Nrm.Add(N); Box.Col.Add(FColor(128, 128, 128));
+			}
+			for (int32 j = 0; j < Steps; j++) for (int32 i = 0; i < Steps; i++)
+			{
+				const int32 A = B0 + j * (Steps + 1) + i;
+				Box.Tri.Append({ A, A + Steps + 1, A + 1, A + 1, A + Steps + 1, A + Steps + 2 });
+			}
+		}
+	// "scan points" on every side but the back (+X) and the floor-facing bottom, with a 16 cm hole in the top; the top red
+	TArray<FVector> Scan; TArray<FColor> ScanCol;
+	for (double a = -H; a <= H; a += 1.2) for (double b = -H; b <= H; b += 1.2)
+	{
+		auto Add = [&](const FVector& P, FColor C) { Scan.Add(P); ScanCol.Add(C); };
+		if (FMath::Abs(a) > 8 || FMath::Abs(b) > 8) Add(Ctr + FVector(a, b, H), FColor(220, 20, 20));   // top, with its hole
+		Add(Ctr + FVector(-H, a, b), FColor(20, 20, 220));   // front
+		Add(Ctr + FVector(a, H, b), FColor(20, 20, 220)); Add(Ctr + FVector(a, -H, b), FColor(20, 20, 220));   // sides
+	}
+	FPointHash Hash; Hash.Build(Scan, 5);
+	FColorGrid Own; Own.Reset(2.5); for (int32 i = 0; i < Scan.Num(); i++) Own.Add(Scan[i], ScanCol[i]);
+	FExhFillParams FP; FP.FloorZ = 0;
+	TArray<FVector> Fill; TArray<FColor> FillCol;
+	const int32 Made = FillMeshHoles(Box, Hash, &Own, nullptr, FColor(90, 90, 90), FP, 11, Fill, FillCol);
+	int32 InTopHole = 0, Back = 0, OnSeen = 0, Bottom = 0, RedTop = 0;
+	for (int32 i = 0; i < Fill.Num(); i++)
+	{
+		const FVector D = Fill[i] - Ctr;
+		if (D.Z > H - 1 && FMath::Abs(D.X) < 9.5 && FMath::Abs(D.Y) < 9.5) { InTopHole++; if (FillCol[i].R > 120 && FillCol[i].B < 100) RedTop++; }
+		else if (D.X > H - 1) Back++;
+		else if (D.Z < -H + 1) Bottom++;
+		else OnSeen++;
+	}
+	TestTrue(*FString::Printf(TEXT("points were made (%d)"), Made), Made > 100 && Made == Fill.Num());
+	TestTrue(*FString::Printf(TEXT("the hole in the top is filled (%d points, 16 x 16 cm ~ 110)"), InTopHole), InTopHole > 50);
+	TestTrue(*FString::Printf(TEXT("the unseen back is filled (%d points, 40 x 40 cm ~ 700)"), Back), Back > 400);
+	TestEqual(TEXT("nothing on the underside (it stands near the floor)"), Bottom, 0);
+	TestTrue(*FString::Printf(TEXT("almost nothing on the scanned sides (%d)"), OnSeen), OnSeen < Made / 20 + 3);
+	TestTrue(*FString::Printf(TEXT("the hole takes the top's colour (%d / %d red)"), RedTop, InTopHole), RedTop >= InTopHole * 8 / 10);
+
+	// the floor: a 2 m square of points with a 25 cm hole in the middle; a patch under an object stays empty
+	TArray<FVector> Floor; TArray<FColor> FloorCol;
+	for (double y = -100; y <= 100; y += 1.5) for (double x = -100; x <= 100; x += 1.5)
+	{
+		if (FVector2D(x, y).Size() < 25) continue;
+		if (x > 50 && x < 80 && y > 50 && y < 80) continue;
+		Floor.Add(FVector(x, y, 0)); FloorCol.Add(FColor(150, 110, 70));
+	}
+	TSet<FIntPoint> Blocked;
+	for (int32 y = FMath::FloorToInt(50 / ExhFloorCell); y <= FMath::FloorToInt(80 / ExhFloorCell); y++)
+		for (int32 x = FMath::FloorToInt(50 / ExhFloorCell); x <= FMath::FloorToInt(80 / ExhFloorCell); x++) Blocked.Add(FIntPoint(x, y));
+	FPointHash FH; FH.Build(Floor, 5);
+	TArray<FVector> FF; TArray<FColor> FFC;
+	const int32 FMade = FillFloorHoles(Floor, FloorCol, Blocked, FH, FP, 5, FF, FFC);
+	int32 InHole = 0, InBlocked = 0, Outside = 0, Brown = 0;
+	for (int32 i = 0; i < FF.Num(); i++)
+	{
+		const FVector& P = FF[i];
+		if (FVector2D(P.X, P.Y).Size() < 27) { InHole++; if (FFC[i].R > 120 && FFC[i].B < 100) Brown++; }
+		else if (P.X > 48 && P.X < 82 && P.Y > 48 && P.Y < 82) InBlocked++;
+		else if (FMath::Abs(P.X) > 101 || FMath::Abs(P.Y) > 101) Outside++;
+	}
+	TestTrue(*FString::Printf(TEXT("the floor's hole is filled (%d points, ~870 for a 25 cm hole)"), InHole), InHole > 500 && FMade == FF.Num());
+	TestEqual(TEXT("nothing under the object"), InBlocked, 0);
+	TestEqual(TEXT("nothing beyond the floor"), Outside, 0);
+	TestTrue(*FString::Printf(TEXT("the floor's colour (%d / %d)"), Brown, InHole), Brown >= InHole * 9 / 10);
+	TestTrue(*FString::Printf(TEXT("the made floor lies on the floor (%d)"), FF.Num()), !FF.ContainsByPredicate([](const FVector& P) { return FMath::Abs(P.Z) > .5; }));
+
+	// a mirror: glass 40 x 60 cm facing +X (the shape coloured it), the room reflected as scan points 3 to 80 cm behind it
+	{
+		FExhMesh Mirror;
+		const int32 S = 20;
+		for (int32 j = 0; j <= S; j++) for (int32 i = 0; i <= S; i++)
+		{
+			Mirror.Pos.Add(FVector(0, -20 + 40.0 * i / S, 100 + 60.0 * j / S)); Mirror.Nrm.Add(FVector(1, 0, 0));
+			Mirror.Col.Add(FColor(168, 174, 180)); Mirror.Plain.Add(1);
+		}
+		for (int32 j = 0; j < S; j++) for (int32 i = 0; i < S; i++) { const int32 A = j * (S + 1) + i; Mirror.Tri.Append({ A, A + 1, A + S + 1, A + 1, A + S + 2, A + S + 1 }); }
+		TArray<FVector> Refl; for (double y = -18; y <= 18; y += 1.5) for (double z = 102; z <= 158; z += 1.5) Refl.Add(FVector(-3 - FMath::Abs(y) * 2, y, z));
+		FPointHash RH; RH.Build(Refl, 5);
+		TArray<FVector> G; TArray<FColor> GC;
+		FExhFillParams GP; GP.FloorZ = 0;
+		const int32 GM = FillMeshHoles(Mirror, RH, nullptr, nullptr, FColor(50, 50, 50), GP, 3, G, GC);
+		int32 Silver = 0; for (const FColor& Cc : GC) if (Cc.B > 85 && FMath::Abs((int32)Cc.R - (int32)Cc.B) < 30) Silver++;
+		TestTrue(*FString::Printf(TEXT("the glass is drawn although points lie behind it (%d, 2400 cm2 ~ 1800)"), GM), GM > 1200);
+		TestTrue(*FString::Printf(TEXT("in the glass's own silver (%d / %d)"), Silver, GM), Silver >= GM * 9 / 10);
+		FExhGlass Glass;
+		TestTrue(TEXT("glass found"), Glass.Make(Mirror));
+		int32 Hid = 0; for (const FVector& P : Refl) Hid += Glass.Behind(P);
+		TestTrue(*FString::Printf(TEXT("the reflection is hidden (%d / %d)"), Hid, Refl.Num()), Hid >= Refl.Num() * 95 / 100);
+		TestFalse(TEXT("not what stands in front of the glass"), Glass.Behind(FVector(30, 0, 130)));
+		TestFalse(TEXT("not the wall beside the mirror"), Glass.Behind(FVector(-1, 35, 130)) || Glass.Behind(FVector(-1, 0, 175)));
+	}
+
+	// names guessed from the points (the editor's 새 사물)
+	TestTrue(TEXT("새 사물 3 is a placeholder"), ExhIsGenericName(TEXT("새 사물 3")) && ExhIsGenericName(TEXT("")) && !ExhIsGenericName(TEXT("침대")));
+	auto BoxPts = [](const FVector& Lo, const FVector& Hi, bool bBottom)
+	{
+		TArray<FVector> P;
+		for (double a = 0; a <= 1.0001; a += .04) for (double b = 0; b <= 1.0001; b += .04)
+		{
+			const FVector S = Hi - Lo;
+			P.Add(Lo + FVector(a * S.X, b * S.Y, S.Z)); if (bBottom) P.Add(Lo + FVector(a * S.X, b * S.Y, 0));
+			P.Add(Lo + FVector(0, a * S.Y, b * S.Z)); P.Add(Lo + FVector(S.X, a * S.Y, b * S.Z));
+			P.Add(Lo + FVector(a * S.X, 0, b * S.Z)); P.Add(Lo + FVector(a * S.X, S.Y, b * S.Z));
+		}
+		return P;
+	};
+	struct FGuess { const TCHAR* What; TArray<FVector> P; EExhShape Kind; const TCHAR* Style; };
+	TArray<FVector> Frame; for (double a = 0; a <= 40; a += 1) for (double b = 0; b <= 30; b += 1) { Frame.Add(FVector(a, 0, 120 + b)); Frame.Add(FVector(a, .8, 120 + b)); }
+	TArray<FVector> Bottle; for (double z = 80; z <= 105; z += 1) for (int32 k = 0; k < 36; k++) Bottle.Add(FVector(FMath::Cos(k * 10.0 * PI / 180) * 4, FMath::Sin(k * 10.0 * PI / 180) * 4, z));
+	const FGuess Guesses[] = {
+		{ TEXT("a long low box on the floor"), BoxPts(FVector(0, 0, 0), FVector(200, 150, 45), false), EExhShape::Box, TEXT("bed") },
+		{ TEXT("a tall box on the floor"), BoxPts(FVector(0, 0, 0), FVector(120, 55, 190), false), EExhShape::Box, TEXT("wardrobe") },
+		{ TEXT("a thin upright panel on the wall"), Frame, EExhShape::Panel, TEXT("frame") },
+		{ TEXT("a small round thing on a table"), Bottle, EExhShape::Cylinder, TEXT("bottle") },
+	};
+	for (const FGuess& G : Guesses)
+	{
+		FString Style, Name;
+		const EExhShape K = ExhGuessShape(G.P, 0, Style, Name);
+		TestTrue(*FString::Printf(TEXT("%s -> %s %s (%s)"), G.What, *ExhShapeWord(K, Style), *Name, G.Style), K == G.Kind && Style == G.Style && !Name.IsEmpty());
+	}
+
+	// the dust grid: swept bare at the hand, nothing far away, settles back after the delay, the record stays
+	FRevealVolume Vol;
+	TestTrue(TEXT("grid made"), Vol.Init(FBox(FVector(-100, -100, 0), FVector(100, 100, 200)), 400000, 4096));
+	TestTrue(*FString::Printf(TEXT("atlas holds every slice (%d x %d, %d x %d x %d, tiles %d)"), Vol.W, Vol.H, Vol.N.X, Vol.N.Y, Vol.N.Z, Vol.TilesX),
+		Vol.W == Vol.TilesX * Vol.N.X && Vol.H >= FMath::DivideAndRoundUp(Vol.N.Z, Vol.TilesX) * Vol.N.Y && Vol.W <= 4096 && Vol.H <= 4096 && (int64)Vol.N.X * Vol.N.Y * Vol.N.Z <= 400000);
+	const FVector Hand(0, 0, 100);
+	const int32 At = Vol.VoxelAt(Hand), Far = Vol.VoxelAt(FVector(90, 90, 10));
+	TestTrue(TEXT("voxels found"), At >= 0 && Far >= 0 && Vol.VoxelAt(FVector(500, 0, 0)) < 0);
+	for (int32 i = 0; i < 10; i++) Vol.Sweep(Hand, 30, .1, 5.0, i * .1);
+	TestTrue(*FString::Printf(TEXT("bare at the hand (%.2f)"), Vol.NowAt(At)), Vol.NowAt(At) > .9f);
+	TestEqual(TEXT("dust far away"), Vol.NowAt(Far), 0.f);
+	{
+		const FIntVector C = Vol.Coord(At);
+		const uint8* T = &Vol.Tex[Vol.TexelOf(C.X, C.Y, C.Z) * 4];
+		TestTrue(TEXT("texel: R now, G ever (as the shader reads them)"), T[2] > 220 && T[1] > 220 && Vol.EverAt(At) > .85f);
+		// the shader's atlas place for this voxel: tile (z % tiles, z / tiles)
+		const int32 Tx = (C.Z % Vol.TilesX) * Vol.N.X + C.X, Ty = (C.Z / Vol.TilesX) * Vol.N.Y + C.Y;
+		TestEqual(TEXT("atlas layout"), Vol.TexelOf(C.X, C.Y, C.Z), Ty * Vol.W + Tx);
+	}
+	FIntVector Lo, Hi;
+	TestTrue(TEXT("a dirty box round the hand"), Vol.TakeDirty(Lo, Hi) && Hi.X - Lo.X < Vol.N.X && Vol.Coord(At).X >= Lo.X && Vol.Coord(At).X <= Hi.X);
+	TestFalse(TEXT("then nothing"), Vol.TakeDirty(Lo, Hi));
+	Vol.Settle(1.0, 7.0, 1.2, 1.5);   // swept at 0.9 s: still held at 1.5 s
+	TestTrue(TEXT("held while the hand was just there"), Vol.NowAt(At) > .9f);
+	for (int32 i = 0; i < 10; i++) Vol.Settle(1.0, 7.0, 1.2, 3.0 + i);
+	TestEqual(TEXT("settled back"), Vol.NowAt(At), 0.f);
+	TestTrue(TEXT("the record stays"), Vol.EverAt(At) > .85f && Vol.Active.IsEmpty());
+	TestEqual(TEXT("share of an object's voxels ever bare"), Vol.EverShare({ At, Far }), .5f);
+	Vol.SetAll(false);
+	TestEqual(TEXT("a new visitor: no record"), Vol.EverShare({ At, Far }), 0.f);
 	return true;
 }
 

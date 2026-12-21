@@ -29,7 +29,7 @@ if (-not $SkipMaterial) {
 	}
 	if (-not $p.HasExited) { Start-Sleep -Seconds 2; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	if (-not $saved) { throw 'PhoneTwin.SaveMaterial did not report "saved" for all materials (see Saved\Logs\ARKO_PROJECT.log)' }
-	Write-Host 'materials saved: /Game/PhoneTwinRuntime/M_PhoneTwinImmersive, M_PhoneTwinExhSurface, M_PhoneTwinExhDust'
+	Write-Host 'materials saved: /Game/PhoneTwinRuntime/M_PhoneTwinImmersive, M_PhoneTwinExhSurface, M_PhoneTwinExhDust, M_PhoneTwinExhPoints'
 }
 
 $unused = [Math]::Max(0, [Environment]::ProcessorCount - $ShaderWorkers)
@@ -53,7 +53,9 @@ Run:  ARKO_PROJECT.exe   (first time: if Windows asks, allow network access for 
    TouchDesigner OSC address and port, UWB gateway port, vibration device IP, full screen.
    Press [시작]. The values are kept in %LOCALAPPDATA%\ARKO_PROJECT\Saved\PhoneTwinSetup.json
    (delete that file to start from the defaults again).
-   Mode: basic (point cloud) or exhibition (dark room, dust, the visitor as a light, solid objects under dust).
+   Mode: basic (point cloud) or exhibition (dark room, the scan as a point cloud under grey dust, the visitor as a light;
+   the hand sweeps the dust off and the scan's colours show; holes of the scan are filled with points on the shapes
+   the objects' names predict). Console (~): PhoneTwin.ExhPreview 1 = all dust off, PhoneTwin.ExhFill 2 = made points white.
    UWB route: through TouchDesigner (TD listens on the UWB port and passes it to Unreal's TD port 7001) or OSC direct.
    With "UWB silent -> phone" on, the phone's position moves the visitor while the UWB tag sends nothing.
 2. While running: F6 opens the start screen again. P switches exhibition mode, R shows the last visit, U the info panel.

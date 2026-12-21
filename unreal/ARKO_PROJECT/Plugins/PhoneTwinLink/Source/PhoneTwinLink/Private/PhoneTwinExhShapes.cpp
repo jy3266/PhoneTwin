@@ -105,7 +105,7 @@ namespace PhoneTwin
 		return EExhShape::Surface;
 	}
 
-	FString ExhShapeWord(EExhShape Shape, const FString& Style)
+	FString ExhStyleWord(const FString& Style)
 	{
 		static const TMap<FString, FString> Words = {
 			{ TEXT("bed"), TEXT("침대") }, { TEXT("wardrobe"), TEXT("장롱") }, { TEXT("dresser"), TEXT("서랍장") }, { TEXT("fridge"), TEXT("냉장고") },
@@ -113,10 +113,16 @@ namespace PhoneTwin
 			{ TEXT("box"), TEXT("상자") }, { TEXT("frame"), TEXT("액자") }, { TEXT("mirror"), TEXT("거울") }, { TEXT("door"), TEXT("문") },
 			{ TEXT("window"), TEXT("창") }, { TEXT("calendar"), TEXT("달력") }, { TEXT("screen"), TEXT("화면") }, { TEXT("bin"), TEXT("휴지통") },
 			{ TEXT("roll"), TEXT("두루마리") }, { TEXT("bottle"), TEXT("병") }, { TEXT("cup"), TEXT("컵") }, { TEXT("can"), TEXT("통") } };
+		const FString* W = Words.Find(Style);
+		return W ? *W : FString();
+	}
+
+	FString ExhShapeWord(EExhShape Shape, const FString& Style)
+	{
 		const TCHAR* K = Shape == EExhShape::Box ? TEXT("상자형") : Shape == EExhShape::Panel ? TEXT("판") : Shape == EExhShape::Cylinder ? TEXT("원통")
 			: Shape == EExhShape::Surface ? TEXT("스캔 표면") : TEXT("칸");
-		const FString* W = Words.Find(Style);
-		return W ? FString::Printf(TEXT("%s·%s"), K, **W) : FString(K);
+		const FString W = ExhStyleWord(Style);
+		return W.Len() ? FString::Printf(TEXT("%s·%s"), K, *W) : FString(K);
 	}
 
 	// ================================================================================================ mesh building
@@ -818,8 +824,92 @@ namespace PhoneTwin
 		}
 		if (!bOk || Out.Pos.Num() < 3 || Out.Tri.Num() < 3) { Out = FExhMesh(); return false; }
 		Colour(Out, Colors, 6.0);
-		for (int32 v : Plain) Out.Col[v] = FColor(168, 174, 180);
+		if (Plain.Num()) Out.Plain.Init(0, Out.Pos.Num());
+		for (int32 v : Plain) { Out.Col[v] = FColor(168, 174, 180); Out.Plain[v] = 1; }
 		Out.CellCm = 2;
 		return true;
+	}
+
+	// ================================================================================================ a name from the points
+	bool ExhIsGenericName(const FString& Name)
+	{
+		const FString N = BaseName(Name);
+		for (const TCHAR* W : { TEXT(""), TEXT("새 사물"), TEXT("새사물"), TEXT("사물"), TEXT("물건"), TEXT("물체"), TEXT("object"), TEXT("new object"), TEXT("unknown"), TEXT("?"), TEXT("모양") })
+			if (N == W) return true;
+		return false;
+	}
+
+	EExhShape ExhGuessShape(const TArray<FVector>& Points, double FloorZ, FString& Style, FString& Name)
+	{
+		Style.Reset(); Name.Reset();
+		if (Points.Num() < 40) return EExhShape::Surface;
+		const int32 Stride = FMath::Max(1, Points.Num() / 6000);
+		TArray<FVector> P; for (int32 i = 0; i < Points.Num(); i += Stride) P.Add(Points[i]);
+		// how thin: the smallest spread of the points (PCA)
+		FVector C = FVector::ZeroVector; for (const FVector& X : P) C += X; C /= P.Num();
+		double A[3][3] = {};
+		for (const FVector& X : P) { const FVector D = X - C; for (int32 i = 0; i < 3; i++) for (int32 j = 0; j < 3; j++) A[i][j] += D[i] * D[j]; }
+		for (int32 i = 0; i < 3; i++) for (int32 j = 0; j < 3; j++) A[i][j] /= P.Num();
+		double Ev[3]; FVector E[3]; Eigen3(A, Ev, E);
+		const double S0 = FMath::Sqrt(FMath::Max(0.0, Ev[0])), S1 = FMath::Sqrt(FMath::Max(0.0, Ev[1]));
+		// footprint turned to its smallest area (as FitBox), long side L, short side Wd, height from the floor
+		double BestA = 1e18, L = 0, Wd = 0;
+		TArray<double> Xs, Ys; Xs.SetNumUninitialized(P.Num()); Ys.SetNumUninitialized(P.Num());
+		for (int32 Deg = 0; Deg < 90; Deg += 3)
+		{
+			const double T = FMath::DegreesToRadians((double)Deg), c = FMath::Cos(T), s = FMath::Sin(T);
+			for (int32 i = 0; i < P.Num(); i++) { Xs[i] = P[i].X * c + P[i].Y * s; Ys[i] = -P[i].X * s + P[i].Y * c; }
+			const double Ex = Pct(Xs, .98) - Pct(Xs, .02), Ey = Pct(Ys, .98) - Pct(Ys, .02);
+			if (Ex * Ey < BestA) { BestA = Ex * Ey; L = FMath::Max(Ex, Ey); Wd = FMath::Min(Ex, Ey); }
+		}
+		TArray<double> Z; for (const FVector& X : P) Z.Add(X.Z);
+		const double Bot = Pct(Z, .02) - FloorZ, Top = Pct(Z, .98) - FloorZ, Hh = Top - Bot;
+		const bool bOnFloor = Bot < 25;
+		auto Set = [&](EExhShape K, const TCHAR* St, const TCHAR* Nm) { Style = St; Name = Nm; return K; };
+
+		// a thin panel: standing (a picture, a door) or lying (a book; a rug stays as scanned)
+		if (S0 < 1.6 && S1 > 6)
+		{
+			const bool bUpright = FMath::Abs(E[0].Z) < .4;
+			if (bUpright)
+			{
+				if (bOnFloor && Hh > 150 && L > 55 && L < 130) return Set(EExhShape::Panel, TEXT("door"), TEXT("문"));
+				return Set(EExhShape::Panel, TEXT("frame"), TEXT("액자"));
+			}
+			if (!bOnFloor && L < 45) return Set(EExhShape::Box, TEXT("book"), TEXT("책"));
+			return EExhShape::Surface;
+		}
+		if (bOnFloor)
+		{
+			if (Top > 140 && L > 60) return Set(EExhShape::Box, TEXT("wardrobe"), L >= 80 ? TEXT("장롱") : TEXT("수납장"));
+			if (Top < 80 && L > 150 && Wd > 80) return Set(EExhShape::Box, TEXT("bed"), TEXT("침대"));
+			if (Top > 55 && Top < 90 && L > 60)
+			{
+				// a table: little in the middle band (legs only); a chest of drawers: full all the way down
+				int32 Mid = 0; for (const FVector& X : P) if (X.Z - FloorZ > Top * .2 && X.Z - FloorZ < Top * .7) Mid++;
+				return (double)Mid / P.Num() < .15 ? Set(EExhShape::Box, TEXT("table"), TEXT("탁자")) : Set(EExhShape::Box, TEXT("dresser"), TEXT("서랍장"));
+			}
+			if (Top > 30 && Top < 140 && L > 40) return Set(EExhShape::Box, TEXT("dresser"), TEXT("수납장"));
+			if (Top < 60 && L < 60) return Set(EExhShape::Box, TEXT("box"), TEXT("상자"));
+			return EExhShape::Surface;
+		}
+		// small things on furniture: round from above = a bottle / can / cup, else a box (a flat one = a book)
+		if (FMath::Max3(L, Wd, Hh) < 50)
+		{
+			FVector2D M(0, 0); for (const FVector& X : P) M += FVector2D(X.X, X.Y); M /= P.Num();
+			TArray<double> R; for (const FVector& X : P) R.Add(FVector2D::Distance(FVector2D(X.X, X.Y), M));
+			const double Rm = Pct(R, .5), Rs = Pct(R, .9) - Pct(R, .1);
+			const bool bRound = L < Wd * 1.35 && Rm > 1 && Rs < Rm * .9;
+			if (bRound)
+			{
+				const double D = L;
+				if (Hh > D * 2.2) return Set(EExhShape::Cylinder, TEXT("bottle"), TEXT("병"));
+				if (Hh > D * .9) return Set(EExhShape::Cylinder, TEXT("can"), TEXT("통"));
+				return Set(EExhShape::Cylinder, TEXT("cup"), TEXT("그릇"));
+			}
+			if (Hh < L * .35) return Set(EExhShape::Box, TEXT("book"), TEXT("책"));
+			return Set(EExhShape::Box, TEXT("box"), TEXT("상자"));
+		}
+		return EExhShape::Surface;
 	}
 }

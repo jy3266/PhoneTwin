@@ -422,8 +422,9 @@ public:
 	bool bHideLevelGeometry = true;
 
 	// ---------------------------------------------------------------- exhibition (전시 모드)
-	/** Exhibition: a dark room with floating dust, the visitor drawn as a light that lights what is around it. The scan is not
-	 *  shown as points: every collision shape becomes a solid object (with its own collision of that shape) covered in dust.
+	/** Exhibition: a dark room with floating dust, the visitor drawn as a light that lights what is around it. The scan is shown
+	 *  as a point cloud under grey dust (bExhPointCloud; off = every collision shape as a solid object under dust), its holes
+	 *  filled with points on the shapes the objects' names predict; each shape keeps its own collision.
 	 *  The hand coming close zooms the camera onto the object and sweeps the dust off; it settles back once the visitor moves on.
 	 *  Thin lines with the distance in numbers join the visitor to the objects. After the visit: seconds spent, what was touched
 	 *  and uncovered. Key P, console PhoneTwin.Exhibition, start screen, -PhoneTwinExhibition. */
@@ -493,6 +494,46 @@ public:
 	/** Review camera: degrees per second around the room. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
 	float ExhOrbitDegPerSec = 4.f;
+
+	/** The exhibition draws the scan as a point cloud (as the web's 몰입 보기 does): every point under grey dust, the scan's own
+	 *  colours where the visitor's hand sweeps it off. The objects' shapes (from their names) stay as invisible collision and
+	 *  fill the holes of the scan with points. Off = the solid shapes of December 2026. Console PhoneTwin.ExhPoints 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition")
+	bool bExhPointCloud = true;
+
+	/** Holes of the scan filled with points: on each object's predicted shape where the scan saw nothing (its back, its underside,
+	 *  a mirror's glass) and in the floor. 0 off, 1 on, 2 on with the made points lit white to check them. Console PhoneTwin.ExhFill. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "2"))
+	int32 ExhFillMode = 1;
+
+	/** Exhibition points are drawn this much of Point Size. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.1", ClampMax = "3"))
+	float ExhPointScale = .45f;
+
+	/** Brightness of the dust on the points far from the visitor's light, and how much the light brightens it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhPointDust = .16f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhPointDustLit = .3f;
+
+	/** Strength of the scan's colours where the dust is off (above 1 they glow), and their gamma (1 = as the web draws them). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhPointGain = 1.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.3", ClampMax = "3"))
+	float ExhPointGamma = 1.f;
+
+	/** A thin white light along the edge of the swept area. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhEdgeGlow = .6f;
+
+	/** Dusty points stir by this many cm (the bare ones keep still). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "5"))
+	float ExhDustStir = .3f;
+
+	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhPoints(bool bOn);
+	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhFill(int32 Mode);
 
 	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhibition(bool bOn);
 	/** Preview: all the dust off and the room lit, to look at every shape at once (console PhoneTwin.ExhPreview, -PhoneTwinExhPreview). */
@@ -567,6 +608,13 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhSurfaceMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhFloorMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhDustMID;
+	// exhibition as a point cloud: the scan under dust (Cloud with ExhPointsMID) and the points made in its holes
+	UPROPERTY() TObjectPtr<ULidarPointCloudComponent> ExhFillCloud;
+	UPROPERTY() TObjectPtr<ULidarPointCloud> ExhFillData;
+	UPROPERTY() TObjectPtr<ULidarPointCloud> ExhScanData;   // the scan without the reflections behind mirrors (null: the scan as loaded)
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhPointsMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhFillMID;
+	UPROPERTY() TObjectPtr<UTexture2D> ExhRevealTex;
 
 private:
 	struct FObjectUE
@@ -710,8 +758,20 @@ private:
 		FBox Box = FBox(ForceInit);
 		double NearSince = -1, LastNear = -1e9, NearSec = 0, ContactSec = 0;
 		bool bDirty = false, bShell = false;   // bShell: a wall / floor drawn in the editor (collision only, not drawn)
+		TArray<int32> Voxels;   // point cloud: the dust voxels its points (scan and made) are in
+		float Share = 0;        // share uncovered (ever), refreshed a few times a second
+		FString Guess;          // a name guessed from its points when the editor's says nothing (새 사물)
+		int32 Made = 0;         // points made in its holes
 	};
 	TArray<FExhObj> ExhObjs;
+	PhoneTwin::FRevealVolume ExhVol;
+	double ExhRevealUpload = 0, ExhShareTimer = 0, ExhFpsTime = 0; int32 ExhFpsFrames = 0;
+	bool UsingExhPoints() const { return bExhibitionMode && bExhPointCloud && ExhPointsMID != nullptr; }
+	void ExhSetupCloudLook();
+	void ExhUploadReveal(bool bAll);
+	void ExhUpdatePointParams();
+	float ExhShare(const FExhObj& X) const;
+	FString ExhObjName(const FExhObj& X) const;
 	enum class EExhPhase : uint8 { Waiting, Visiting, Review };
 	EExhPhase ExhPhase = EExhPhase::Waiting;
 	uint32 ExhGen = 0; bool bExhBuilding = false; FString ExhStatus;
