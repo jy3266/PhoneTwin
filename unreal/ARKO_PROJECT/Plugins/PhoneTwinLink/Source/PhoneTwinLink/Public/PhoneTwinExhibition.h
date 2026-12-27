@@ -34,6 +34,9 @@ namespace PhoneTwin
 		bool Pick(const FVector& P, const FVector& Normal, double MaxRadius, FRandomStream& Rng, FColor& Out) const;
 	};
 
+	/** A line the shape wants seen: the seam between two doors or drawers, too fine for the mesh to show. */
+	struct FExhLineFeature { FVector A = FVector::ZeroVector, B = FVector::ZeroVector, N = FVector::ForwardVector; };
+
 	/** A closed mesh in the actor's frame (cm). Triangles wound the Unreal way: the outside sees them clockwise. */
 	struct FExhMesh
 	{
@@ -41,6 +44,7 @@ namespace PhoneTwin
 		TArray<FColor> Col;
 		TArray<uint8> Plain;   // 1 = the shape set this vertex's colour (a mirror's glass), not the scan; may be empty
 		TArray<int32> Tri;
+		TArray<FExhLineFeature> Lines;   // seams, drawn as lines of points
 		FBox Box = FBox(ForceInit);
 		double CellCm = 2;   // grid step the mesh was made with
 	};
@@ -119,6 +123,9 @@ namespace PhoneTwin
 		FVector RoomCentre = FVector::ZeroVector;
 		FBox2D RoomBox = FBox2D(ForceInit);
 		bool bWallMounted = false;
+		/** Points all over the shape (not only in the holes), coloured from the scan points next to them where there are any. */
+		bool bDense = false;
+		double MinDist = 0;              // cm: samples closer than this to one already kept are dropped (before their colour is looked up)
 	};
 
 	/**
@@ -128,7 +135,24 @@ namespace PhoneTwin
 	 * points (Own), else of everything (All), else Fallback; faces turned down a little darker. Returns how many were made.
 	 */
 	PHONETWINLINK_API int32 FillMeshHoles(const FExhMesh& Mesh, const FPointHash& Scan, const FColorGrid* Own, const FColorGrid* All, FColor Fallback,
-		const FExhFillParams& P, uint32 Seed, TArray<FVector>& OutPos, TArray<FColor>& OutCol);
+		const FExhFillParams& P, uint32 Seed, TArray<FVector>& OutPos, TArray<FColor>& OutCol, TArray<FVector>* OutNrm = nullptr);
+
+	/** 0..1 per surface sample: how much the surface turns within Radius cm of it (1 on a sharp edge; the far side of a thin panel does not count). */
+	PHONETWINLINK_API void ExhEdges(const TArray<FVector>& Pos, const TArray<FVector>& Nrm, double Radius, TArray<float>& Out);
+	/**
+	 * Lays surface samples and scan points on each other: a sample moves along its normal to where the scan points around it are
+	 * (at most Relief cm: small for flat furniture, large for bedding), a scan point near the surface moves most of the way onto it.
+	 * PointSample = the sample a scan point lies on, -1 for those that stand off the shape (they stay where they are).
+	 */
+	PHONETWINLINK_API void ExhConform(TArray<FVector>& Pos, const TArray<FVector>& Nrm, TArray<FVector>& Points, TArray<int32>& PointSample, double Relief);
+	/** Even spacing: drops samples closer than MinDist to one that stays (random samples clump and leave gaps). */
+	PHONETWINLINK_API void ExhEven(TArray<FVector>& Pos, TArray<FVector>& Nrm, TArray<FColor>& Col, double MinDist);
+	/** Light on a face, 0..1: tops lightest, then the sides one by one, so that the corners of a box show. */
+	PHONETWINLINK_API double ExhShade(const FVector& N);
+	/** Shade and edge of a point in the 5 bits LiDAR points carry (their class): 0 = unknown, 1..23 shade, 24..31 edge. */
+	PHONETWINLINK_API uint8 ExhFormClass(double Shade, double Edge);
+	/** What the material gets for a class (vertex colour alpha). */
+	inline float ExhFormAlpha(int32 Class) { return (Class + 1) / 40.f; }
 
 	/**
 	 * A mirror's glass, from the vertices its shape coloured itself (FExhMesh::Plain): its plane and outline. The scan sees
@@ -176,6 +200,8 @@ namespace PhoneTwin
 		int32 VoxelAt(const FVector& P) const;
 		/** Sweeps the dust off around Hand: full within Radius*0.55, none beyond Radius; Rate 1/s. True if something changed. */
 		bool Sweep(const FVector& Hand, double Radius, double DeltaSeconds, double Rate, double Time);
+		/** The same for the voxels of one object only (all of it comes clear while the hand stays): full within Radius*0.8. */
+		bool SweepOf(const TArray<int32>& Voxels, const FVector& Hand, double Radius, double DeltaSeconds, double Rate, double Time);
 		/** The dust settles back where nothing was swept for Delay s: Now falls to 0 within RefillSeconds. */
 		bool Settle(double DeltaSeconds, double RefillSeconds, double Delay, double Time);
 		/** Everything bare (preview) or covered with the record cleared (a new visitor). */
@@ -220,13 +246,19 @@ namespace PhoneTwin
 	 *  PT_RV0..2) is bare. PT_Org (cloud origin, yaw), PT_EA (review 0..1, time, preview 0..1, highlight made points 0..1),
 	 *  PT_EB (dust far, dust lit gain, colour gain, edge glow), PT_EL (light xyz actor frame, light radius), PT_EH (made points 0/1, fade 0..1, jitter cm, -). */
 	PHONETWINLINK_API UMaterialInterface* GetExhPointsMaterial();
+	PHONETWINLINK_API UMaterialInterface* GetExhBitsMaterial();
+	PHONETWINLINK_API UMaterialInterface* GetExhShadeMaterial();
 	PHONETWINLINK_API const TCHAR* ExhSurfaceMaterialPath();
 	PHONETWINLINK_API const TCHAR* ExhDustMaterialPath();
 	PHONETWINLINK_API const TCHAR* ExhPointsMaterialPath();
+	PHONETWINLINK_API const TCHAR* ExhBitsMaterialPath();
+	PHONETWINLINK_API const TCHAR* ExhShadeMaterialPath();
 #if WITH_EDITOR
 	PHONETWINLINK_API UMaterial* BuildExhSurfaceMaterial(UObject* Outer, FName Name, EObjectFlags Flags);
 	PHONETWINLINK_API UMaterial* BuildExhDustMaterial(UObject* Outer, FName Name, EObjectFlags Flags);
 	PHONETWINLINK_API UMaterial* BuildExhPointsMaterial(UObject* Outer, FName Name, EObjectFlags Flags);
+	PHONETWINLINK_API UMaterial* BuildExhBitsMaterial(UObject* Outer, FName Name, EObjectFlags Flags);
+	PHONETWINLINK_API UMaterial* BuildExhShadeMaterial(UObject* Outer, FName Name, EObjectFlags Flags);
 #endif
 
 	// ---------------------------------------------------------------- the overlay (black and white only)

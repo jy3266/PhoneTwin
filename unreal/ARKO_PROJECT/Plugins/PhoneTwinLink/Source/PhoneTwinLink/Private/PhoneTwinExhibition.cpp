@@ -293,7 +293,10 @@ namespace PhoneTwin
 			{
 				const FVector2D M = Measure->Measure(S, Font);
 				if (bRight) At.X -= M.X;
-				FSlateDrawElement::MakeText(Out, Layer + 2, G.ToPaintGeometry(M, FSlateLayoutTransform(At)), S, Font, ESlateDrawEffect::None, C);
+				// a dark edge first: the colours behind may be bright (full interaction)
+				for (const FVector2D& E : { FVector2D(1, 1), FVector2D(-1, 0), FVector2D(0, -1) })
+					FSlateDrawElement::MakeText(Out, Layer + 2, G.ToPaintGeometry(M, FSlateLayoutTransform(At + E)), S, Font, ESlateDrawEffect::None, FLinearColor(0, 0, 0, .75f * C.A));
+				FSlateDrawElement::MakeText(Out, Layer + 3, G.ToPaintGeometry(M, FSlateLayoutTransform(At)), S, Font, ESlateDrawEffect::None, C);
 				return M;
 			};
 			auto Box = [&](FVector2D At, FVector2D Size, FLinearColor C)
@@ -337,13 +340,19 @@ namespace PhoneTwin
 				const FBox2D R(At - FVector2D(3, 2), At + M + FVector2D(3, 2));
 				if (Placed.ContainsByPredicate([&R](const FBox2D& P) { return P.Intersect(R); })) continue;
 				Placed.Add(R);
-				Text(L.Value, Font, At, W(FMath::Min(1.f, L.Alpha * 1.2f)));
+				Box(R.Min, R.GetSize(), FLinearColor(0, 0, 0, .5f * FMath::Min(1.f, L.Alpha * 1.2f)));
+				Text(L.Value, Font, At, W(FMath::Min(1.f, L.Alpha * 1.4f)));
 				if (L.bFocus && !L.Name.IsEmpty()) Text(L.Name, Small, B + FVector2D(8, -6), W(.9f));
 			}
 
 			// time in the room, top left
 			const FVector2D TL(40, 30);
 			const FString Sec = F->Phase == 0 ? FString(TEXT("0")) : FString::FromInt(FMath::FloorToInt(F->Seconds));
+			if (F->Phase == 1)   // on a dark plate while there is colour behind it
+			{
+				const double Wd = FMath::Max3(Measure->Measure(TEXT("SECONDS"), Mono).X + Measure->Measure(TEXT("  ·  머문 시간 (초)"), Small).X, Measure->Measure(F->Focus, Body).X, Measure->Measure(Sec, Big).X);
+				Box(TL - FVector2D(8, 0), FVector2D(Wd + 24, Measure->Measure(Sec, Big).Y + (F->Focus.IsEmpty() ? 22 : 44)), FLinearColor(0, 0, 0, .5f));
+			}
 			const FVector2D BigSz = Text(Sec, Big, TL, W(F->Phase == 0 ? .35f : 1.f));
 			const FVector2D Sub = Text(TEXT("SECONDS"), Mono, TL + FVector2D(4, BigSz.Y + 2), W(.6f));
 			Text(F->Phase == 2 ? TEXT("  ·  머문 시간 (초) — 지난 체험") : TEXT("  ·  머문 시간 (초)"), Small, TL + FVector2D(4 + Sub.X, BigSz.Y + 1), W(.6f));
@@ -353,7 +362,7 @@ namespace PhoneTwin
 			if (!F->Status.IsEmpty())
 			{
 				TArray<FString> Rows; F->Status.ParseIntoArrayLines(Rows);
-				for (int32 i = 0; i < Rows.Num(); i++) Text(Rows[i], i == 0 ? Mono : Small, FVector2D(Sz.X - 40, 34 + i * 18), W(i == 0 ? .8f : .6f), true);
+				for (int32 i = 0; i < Rows.Num(); i++) Text(Rows[i], i == 0 ? Mono : Small, FVector2D(Sz.X - 40, 34 + i * 18), W(i == 0 ? .9f : .8f), true);
 			}
 
 			// what TouchDesigner sends, bottom left
@@ -381,7 +390,7 @@ namespace PhoneTwin
 			}
 
 			if (!F->Hint.IsEmpty()) Text(F->Hint, Small, FVector2D(Sz.X - 40, Sz.Y - 30), W(.38f), true);
-			return Layer + 3;
+			return Layer + 4;
 		}
 	};
 

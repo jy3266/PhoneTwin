@@ -66,7 +66,7 @@ namespace PhoneTwin
 		float Reveal = 1;             // 0 = nobody tracked .. 1 = audience present
 		float Gain = 1;               // the web's uGain: dense scans get fainter so they do not pile into a wall
 		float FloorZ = 0;             // cm
-		float WaveSpeed = 180;        // cm/s
+		float WaveSpeed = 55;        // cm/s
 		FTouchWave Waves[4];
 		TSharedPtr<const FTrailMemory> Memory;
 		int32 MaxPoints = 500000;

@@ -26,6 +26,8 @@
 #include "Serialization/JsonSerializer.h"
 #include "Widgets/SWidget.h"
 #include "InputCoreTypes.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPhoneTwinExh, Log, All);
 
@@ -48,13 +50,16 @@ struct FPhoneTwinExhBuild
 		TArray<FVector> Points; TArray<FColor> Cols;              // its own scan points (worker)
 		PhoneTwin::EExhShape Kind = PhoneTwin::EExhShape::Cells; FString Style, Info;   // what it was drawn as (worker)
 		FString Guess;                                           // a name guessed from its points (the editor's says nothing)
-		TArray<FVector> FillPos; TArray<FColor> FillCol;          // points made in its holes (worker)
+		TArray<FVector> FillPos; TArray<FColor> FillCol; TArray<uint8> FillCls;   // points made on its shape (worker)
+		TArray<int32> Idx; TArray<uint8> Cls;                     // its scan points: place in the scan, shade / edge class (worker)
 		TArray<int32> Voxels;                                    // dust voxels of its points (worker)
 	};
 	TArray<FShape> Shapes;
 	TSharedPtr<const TArray<FLidarPointCloudPoint>> Points;
 	double FloorZ = 0; int32 Smooth = 3; bool bFit = true; FVector RoomCentre = FVector::ZeroVector;
 	bool bPoints = true; int32 FillMode = 1; FBox VolBox = FBox(ForceInit); FBox2D RoomBox = FBox2D(ForceInit);
+	FString WebDir, Id; FTransform Frame; FBox Bounds = FBox(ForceInit);   // -PhoneTwinWebBake=<dir>: the finished points for the web page
+	TArray<int16> Owner;                                         // web bake: the shape each visible point belongs to (-1 = the room)
 	FString DumpDir;                                             // -PhoneTwinExhDump=<dir>: each shape as OBJ, fitted and old, for comparing
 	TArray<PhoneTwin::FExhMesh> Meshes; TArray<bool> bOk;
 	TArray<FLidarPointCloudPoint> Fill;                          // every made point (objects, then the floor)
@@ -78,6 +83,62 @@ static void PhoneTwinWritePly(const FString& File, const TArray<FLidarPointCloud
 		Bytes.Add(P.Color.R); Bytes.Add(P.Color.G); Bytes.Add(P.Color.B);
 	}
 	FFileHelper::SaveArrayToFile(Bytes, *File);
+}
+
+/** The finished exhibition points for the web page (web/exhibition.js), read by tools/bake_exhibition.mjs:
+ *  "PTX1", uint32 length of the JSON, the JSON, then per point uint16 x y z (in the JSON's box, cm, actor frame), then r g b, then the class.
+ *  The room comes first, then object after object (scan points and made points together); the JSON holds the counts. */
+static void PhoneTwinWriteWeb(const FPhoneTwinExhBuild& B)
+{
+	const int32 Ns = B.Shapes.Num();
+	TArray<TArray<const FLidarPointCloudPoint*>> Parts; Parts.SetNum(Ns + 1);
+	FBox Box(ForceInit);
+	for (int32 i = 0; i < B.Visible.Num(); i++) { Parts[(B.Owner.IsValidIndex(i) ? B.Owner[i] : -1) + 1].Add(&B.Visible[i]); Box += FVector(B.Visible[i].Location); }
+	int32 f = 0;
+	for (int32 s = 0; s < Ns; s++) for (int32 k = 0; k < B.Shapes[s].FillPos.Num() && f < B.Fill.Num(); k++) Parts[s + 1].Add(&B.Fill[f++]);
+	while (f < B.Fill.Num()) Parts[0].Add(&B.Fill[f++]);   // the floor's holes
+	for (const FLidarPointCloudPoint& P : B.Fill) Box += FVector(P.Location);
+	if (!Box.IsValid) return;
+	auto Vec = [](const FVector& V) { TArray<TSharedPtr<FJsonValue>> A; for (int32 k = 0; k < 3; k++) A.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(V[k] * 1000.0) / 1000.0)); return A; };
+	TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+	J->SetNumberField(TEXT("version"), 1); J->SetStringField(TEXT("scan"), B.Id);
+	J->SetArrayField(TEXT("min"), Vec(Box.Min)); J->SetArrayField(TEXT("max"), Vec(Box.Max));
+	J->SetArrayField(TEXT("boundsMin"), Vec(B.Bounds.Min)); J->SetArrayField(TEXT("boundsMax"), Vec(B.Bounds.Max));
+	J->SetNumberField(TEXT("floor"), B.FloorZ);
+	const FVector Ax = B.Frame.GetUnitAxis(EAxis::X);
+	J->SetArrayField(TEXT("origin"), Vec(B.Frame.GetLocation())); J->SetNumberField(TEXT("cos"), Ax.X); J->SetNumberField(TEXT("sin"), Ax.Y);
+	J->SetNumberField(TEXT("room"), Parts[0].Num());
+	TArray<TSharedPtr<FJsonValue>> Objs;
+	int32 N = Parts[0].Num();
+	for (int32 s = 0; s < Ns; s++)
+	{
+		const FPhoneTwinExhBuild::FShape& S = B.Shapes[s];
+		if (!B.bOk[s]) { Parts[0].Append(Parts[s + 1]); N += Parts[s + 1].Num(); Parts[s + 1].Reset(); continue; }
+		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("id"), S.Id); O->SetStringField(TEXT("name"), S.Name); O->SetStringField(TEXT("guess"), S.Guess);
+		O->SetStringField(TEXT("kind"), PhoneTwin::ExhShapeWord(S.Kind, S.Style)); O->SetBoolField(TEXT("shell"), S.bShell);
+		O->SetNumberField(TEXT("points"), Parts[s + 1].Num()); O->SetNumberField(TEXT("made"), S.FillPos.Num());
+		O->SetArrayField(TEXT("min"), Vec(B.Meshes[s].Box.Min)); O->SetArrayField(TEXT("max"), Vec(B.Meshes[s].Box.Max));
+		Objs.Add(MakeShared<FJsonValueObject>(O));
+		N += Parts[s + 1].Num();
+	}
+	J->SetNumberField(TEXT("room"), Parts[0].Num()); J->SetNumberField(TEXT("points"), N);
+	J->SetArrayField(TEXT("objects"), Objs);
+	FString Text; { const TSharedRef<TJsonWriter<>> W = TJsonWriterFactory<>::Create(&Text); FJsonSerializer::Serialize(J, W); }
+	const FTCHARToUTF8 U(*Text); const uint32 Len = U.Length();
+	TArray<uint8> Out; Out.Reserve(8 + Len + N * 10);
+	Out.Append((const uint8*)"PTX1", 4); Out.Append((const uint8*)&Len, 4); Out.Append((const uint8*)U.Get(), Len);
+	const FVector Sz = Box.GetSize().ComponentMax(FVector(.001));
+	for (const auto& Part : Parts) for (const FLidarPointCloudPoint* P : Part)
+	{
+		const FVector T = (FVector(P->Location) - Box.Min) / Sz * 65535.0;
+		const uint16 Q[3] = { (uint16)FMath::Clamp(FMath::RoundToInt(T.X), 0, 65535), (uint16)FMath::Clamp(FMath::RoundToInt(T.Y), 0, 65535), (uint16)FMath::Clamp(FMath::RoundToInt(T.Z), 0, 65535) };
+		Out.Append((const uint8*)Q, 6);
+	}
+	for (const auto& Part : Parts) for (const FLidarPointCloudPoint* P : Part) { Out.Add(P->Color.R); Out.Add(P->Color.G); Out.Add(P->Color.B); }
+	for (const auto& Part : Parts) for (const FLidarPointCloudPoint* P : Part) Out.Add(P->ClassificationID);
+	const bool bSaved = FFileHelper::SaveArrayToFile(Out, *(B.WebDir / (B.Id + TEXT(".exhraw"))));
+	UE_LOG(LogPhoneTwinExh, Log, TEXT("web bake %s: %d points, %d objects%s"), *B.Id, N, Objs.Num(), bSaved ? TEXT("") : TEXT(" — COULD NOT WRITE"));
 }
 
 /** OBJ with vertex colours (v x y z r g b), for looking at the shapes outside Unreal. */
@@ -181,6 +242,7 @@ void APhoneTwinScanActor::SetExhPoints(bool bOn)
 	bExhPointCloud = bOn;
 	if (!bExhibitionMode) return;
 	ExhSetupCloudLook();
+	ExhApplyPostProcess();
 	BuildExhibition();
 }
 
@@ -194,6 +256,16 @@ void APhoneTwinScanActor::SetExhFill(int32 Mode)
 }
 
 /** Which material the scan's cloud wears: the point cloud under dust in the exhibition, else the look (몰입 보기 / glow). */
+/** A cloud drawn with the exhibition points: each point's class (shade, edge) reaches the material as the vertex colour's alpha. */
+static void ExhFormLook(ULidarPointCloudComponent* C)
+{
+	C->ColorSource = ELidarPointCloudColorationMode::DataWithClassificationAlpha;
+	C->ClassificationColors.Reset();
+	for (int32 i = 0; i < 32; i++) C->ClassificationColors.Add(i, FLinearColor(1, 1, 1, PhoneTwin::ExhFormAlpha(i)));
+	C->SetPointShape(ELidarPointCloudSpriteShape::Square);   // the material cuts the points out itself
+	C->MarkRenderStateDirty();
+}
+
 void APhoneTwinScanActor::ExhSetupCloudLook()
 {
 	if (!Cloud) return;
@@ -204,17 +276,22 @@ void APhoneTwinScanActor::ExhSetupCloudLook()
 			ExhPointsMID = UMaterialInstanceDynamic::Create(Mat, this);
 			ExhFillMID = UMaterialInstanceDynamic::Create(Mat, this);
 		}
+	if (bPoints && !ExhShadeMID)
+		if (UMaterialInterface* Mat = PhoneTwin::GetExhShadeMaterial()) ExhShadeMID = UMaterialInstanceDynamic::Create(Mat, this);
 	if (bPoints && ExhPointsMID)
 	{
 		ULidarPointCloud* Want = ExhScanData ? ExhScanData.Get() : StaticCloud.Get();   // not a CPU light frame
 		if (Want && Cloud->GetPointCloud() != Want) Cloud->SetPointCloud(Want);
 		Cloud->SetMaterial(0, ExhPointsMID);
+		ExhFormLook(Cloud);
 		Cloud->SetVisibility(true);
 		ExhUpdatePointParams();
 	}
 	else
 	{
 		Cloud->SetMaterial(0, LookMID ? (UMaterialInterface*)LookMID : nullptr);
+		Cloud->ColorSource = ELidarPointCloudColorationMode::Data;
+		Cloud->SetPointShape(bRoundPoints ? ELidarPointCloudSpriteShape::Circle : ELidarPointCloudSpriteShape::Square);
 		Cloud->SetVisibility(!bExhibitionMode);   // the solid shapes hide the cloud
 	}
 	SetPointSize(PointSize);
@@ -239,8 +316,8 @@ void APhoneTwinScanActor::ClearExhibitionScene()
 	ExhFillData = nullptr;
 	if (ExhScanData && Cloud && Cloud->GetPointCloud() == ExhScanData && StaticCloud) Cloud->SetPointCloud(StaticCloud);
 	ExhScanData = nullptr;
-	for (UProceduralMeshComponent* M : { ExhFloor.Get(), ExhDust.Get(), ExhHalo.Get() }) if (M) M->DestroyComponent();
-	ExhFloor = ExhDust = ExhHalo = nullptr;
+	for (UProceduralMeshComponent* M : { ExhFloor.Get(), ExhDust.Get(), ExhHalo.Get(), ExhBitsMesh.Get() }) if (M) M->DestroyComponent();
+	ExhFloor = ExhDust = ExhHalo = ExhBitsMesh = nullptr;
 	for (UPointLightComponent* L : { ExhLight.Get(), ExhFill.Get() }) if (L) L->DestroyComponent();
 	ExhLight = ExhFill = nullptr;
 }
@@ -259,6 +336,9 @@ void APhoneTwinScanActor::BuildExhibition()
 	B->RoomBox = FBox2D(FVector2D(ScanBounds.Min.X, ScanBounds.Min.Y), FVector2D(ScanBounds.Max.X, ScanBounds.Max.Y));
 	B->VolBox = FBox(FVector(ScanBounds.Min.X - 60.0, ScanBounds.Min.Y - 60.0, FloorZ - 20.0), FVector(ScanBounds.Max.X + 60.0, ScanBounds.Max.Y + 60.0, FMath::Max(ScanBounds.Max.Z, FloorZ + 260.0) + 20.0));
 	FParse::Value(FCommandLine::Get(), TEXT("PhoneTwinExhDump="), B->DumpDir);
+	FParse::Value(FCommandLine::Get(), TEXT("PhoneTwinWebBake="), B->WebDir);
+	B->Id = LoadedScanId; B->Bounds = ScanBounds;
+	if (Frame.bAligned) B->Frame = FTransform(FRotationMatrix::MakeFromXZ(FVector(Frame.Cos, Frame.Sin, 0), FVector::UpVector).ToQuat(), Frame.Origin);
 	for (int32 i = 0; i < Objects.Num(); i++)
 	{
 		const FObjectUE& O = Objects[i];
@@ -298,8 +378,9 @@ void APhoneTwinScanActor::BuildExhibition()
 		PhoneTwin::FPointHash Hash;
 		TArray<FVector> FloorPts; TArray<FColor> FloorCols;
 		if (B->Points.IsValid())
-			for (const FLidarPointCloudPoint& P : *B->Points)
+			for (int32 pi = 0; pi < B->Points->Num(); pi++)
 			{
+				const FLidarPointCloudPoint& P = (*B->Points)[pi];
 				const FVector L(P.Location);
 				if (bFill)
 				{
@@ -317,7 +398,7 @@ void APhoneTwinScanActor::BuildExhibition()
 					{
 						if (L.Z < B->FloorZ + 3.0 || FVector::DistSquared(L, S.C) > S.R * S.R) continue;
 						SphereCells[s].Add(FIntVector(FMath::FloorToInt(L.X / 3.0), FMath::FloorToInt(L.Y / 3.0), FMath::FloorToInt(L.Z / 3.0)));
-						S.Points.Add(L); S.Cols.Add(P.Color);
+						S.Points.Add(L); S.Cols.Add(P.Color); S.Idx.Add(pi);
 						continue;
 					}
 					if (!CellBox[s].IsInside(L)) continue;
@@ -326,7 +407,7 @@ void APhoneTwinScanActor::BuildExhibition()
 					bool bIn = false;
 					for (int32 dz = -1; dz <= 1 && !bIn; dz++) for (int32 dy = -1; dy <= 1 && !bIn; dy++) for (int32 dx = -1; dx <= 1 && !bIn; dx++)
 						if (const FVector* C = CellKeys[s].Find(K + FIntVector(dx, dy, dz))) bIn = FVector::DistSquared(*C, L) <= Reach2;
-					if (bIn) { S.Points.Add(L); S.Cols.Add(P.Color); }
+					if (bIn) { S.Points.Add(L); S.Cols.Add(P.Color); S.Idx.Add(pi); }
 				}
 			}
 		for (int32 s = 0; s < B->Shapes.Num(); s++)
@@ -371,7 +452,9 @@ void APhoneTwinScanActor::BuildExhibition()
 					S.Info = B->bFit ? FString::Printf(TEXT("점 %d개 — 맞출 수 없어 칸 모양"), S.Points.Num()) : FString(TEXT("칸 모양 (맞춤 꺼짐)"));
 				}
 			}
-			// the holes of the scan on that shape: points where nothing was seen, in the colours of the object's own points
+			// the shape its name says, drawn in small dense points: laid on the relief of the scan where there is one, coloured from
+			// it, with a shade per face and its edges marked; what the scan never saw is filled the same way
+			S.Cls.Init(PhoneTwin::ExhFormClass(.6, 0), S.Points.Num());
 			if (bFill && B->bOk[s] && S.Kind != PhoneTwin::EExhShape::Cells)
 			{
 				PhoneTwin::FColorGrid Own; Own.Reset(2.5);
@@ -384,8 +467,47 @@ void APhoneTwinScanActor::BuildExhibition()
 					R.Sort(); G.Sort(); Bl.Sort();
 					Mid = FColor(R[R.Num() / 2], G[G.Num() / 2], Bl[Bl.Num() / 2], 255);
 				}
-				PhoneTwin::FExhFillParams Fs = FP; Fs.bWallMounted = S.Kind == PhoneTwin::EExhShape::Panel;
-				PhoneTwin::FillMeshHoles(B->Meshes[s], Hash, &Own, &Colors, Mid, Fs, 7919u * (uint32)(S.Id + 1), S.FillPos, S.FillCol);
+				const PhoneTwin::FExhMesh& M = B->Meshes[s];
+				FBox Mb(ForceInit); for (const FVector& V : M.Pos) Mb += V;
+				const double Big = Mb.GetSize().GetMax();
+				double Area = 0;
+				for (int32 t = 0; t + 2 < M.Tri.Num(); t += 3) Area += FVector::CrossProduct(M.Pos[M.Tri[t + 1]] - M.Pos[M.Tri[t]], M.Pos[M.Tri[t + 2]] - M.Pos[M.Tri[t]]).Size() * .5;
+				PhoneTwin::FExhFillParams Fs = FP; Fs.bWallMounted = S.Kind == PhoneTwin::EExhShape::Panel; Fs.bDense = true; Fs.Jitter = .08;
+				Fs.Spacing = FMath::Max(Big < 45.0 ? .55 : .85, FMath::Sqrt(Area / 160000.0));   // small things finer, at most 160 000 points each
+				TArray<FVector> Nrm;
+				const double Step = Fs.Spacing; Fs.Spacing = Step / 2.4; Fs.MinDist = Step * .6;   // more than needed, then thinned to an even spacing
+				PhoneTwin::FillMeshHoles(M, Hash, &Own, &Colors, Mid, Fs, 7919u * (uint32)(S.Id + 1), S.FillPos, S.FillCol, &Nrm);
+				PhoneTwin::ExhEven(S.FillPos, Nrm, S.FillCol, Step * .55);
+				const bool bSoft = S.Kind == PhoneTwin::EExhShape::Surface || S.Style == TEXT("bed") || S.Style == TEXT("couch") || S.Style == TEXT("chair");
+				TArray<float> Edge; PhoneTwin::ExhEdges(S.FillPos, Nrm, FMath::Clamp(Big * .025, 1.2, 2.5) * (bSoft ? 1.8 : 1.0), Edge);   // (bedding has rounder edges)
+				// edges are drawn as lines: points close enough together to run into one another
+				FRandomStream Rs(S.Id * 31 + 7);
+				for (int32 i = 0, Ne = S.FillPos.Num(); i < Ne; i++)
+				{
+					if (Edge[i] < .5f) continue;
+					for (int32 k = 0; k < 2; k++)
+					{
+						const FVector D = FVector::VectorPlaneProject(Rs.GetUnitVector(), Nrm[i]) * Step * .7;
+						S.FillPos.Add(FVector(S.FillPos[i]) + D); S.FillCol.Add(FColor(S.FillCol[i])); Nrm.Add(FVector(Nrm[i])); Edge.Add((float)Edge[i]);
+					}
+				}
+				const int32 LineStart = S.FillPos.Num();
+				for (const PhoneTwin::FExhLineFeature& L : M.Lines)
+				{
+					const FVector Dir = (L.B - L.A).GetSafeNormal(), Side = FVector::CrossProduct(Dir, L.N).GetSafeNormal();
+					for (double t = 0, Len = FVector::Dist(L.A, L.B); t < Len; t += .22)
+					{
+						const FVector P = L.A + Dir * t + Side * Rs.FRandRange(-.35f, .35f);
+						FColor C = Mid; if (!Own.Sample(P, 4.0, C)) Own.Pick(P, L.N, 40.0, Rs, C);
+						S.FillPos.Add(P); S.FillCol.Add(C); Nrm.Add(L.N); Edge.Add(.8f);
+					}
+				}
+				TArray<int32> On; PhoneTwin::ExhConform(S.FillPos, Nrm, S.Points, On, bSoft ? 7.0 : 1.0);
+				for (int32 i = LineStart; i < S.FillPos.Num(); i++) S.FillPos[i] += Nrm[i] * .9;   // in front of the scan's own noise
+				const float Ke = S.Kind == PhoneTwin::EExhShape::Surface ? .5f : 1.f;   // clothes, charcoal: no drawn lines
+				S.FillCls.SetNumUninitialized(S.FillPos.Num());
+				for (int32 i = 0; i < S.FillPos.Num(); i++) S.FillCls[i] = PhoneTwin::ExhFormClass(PhoneTwin::ExhShade(Nrm[i]), Edge[i] * Ke);
+				for (int32 i = 0; i < S.Points.Num(); i++) if (On[i] >= 0) S.Cls[i] = S.FillCls[On[i]];
 			}
 			if (!B->DumpDir.IsEmpty() && B->bOk[s])
 			{
@@ -401,8 +523,26 @@ void APhoneTwinScanActor::BuildExhibition()
 				for (const FVector& P : S.FillPos) { const int32 I = B->Vol.VoxelAt(P); if (I >= 0) V.Add(I); }
 				S.Voxels = V.Array();
 			}
-			S.Points.Empty(); S.Cols.Empty();
+			S.Cols.Empty();
 		});
+		// the scan as it is drawn: the objects' points on their shapes with shade and edges, the room itself darker, so the objects stand out
+		if (B->bPoints && B->Points.IsValid())
+		{
+			B->Visible = *B->Points;
+			const uint8 Floor = PhoneTwin::ExhFormClass(.3, 0), Wall = PhoneTwin::ExhFormClass(.2, 0);
+			for (FLidarPointCloudPoint& P : B->Visible) P.ClassificationID = FMath::Abs(P.Location.Z - B->FloorZ) < 4.0 ? Floor : Wall;
+			if (!B->WebDir.IsEmpty())
+			{
+				B->Owner.Init(-1, B->Visible.Num());
+				for (int32 s = 0; s < B->Shapes.Num(); s++) if (!B->Shapes[s].bShell) for (const int32 i : B->Shapes[s].Idx) B->Owner[i] = (int16)s;
+			}
+			for (FPhoneTwinExhBuild::FShape& S : B->Shapes)
+			{
+				if (!S.bShell && S.Cls.Num() == S.Idx.Num())
+					for (int32 i = 0; i < S.Idx.Num(); i++) { FLidarPointCloudPoint& P = B->Visible[S.Idx[i]]; P.Location = FVector3f(S.Points[i]); P.ClassificationID = S.Cls[i]; }
+				S.Points.Empty(); S.Idx.Empty(); S.Cls.Empty();
+			}
+		}
 		// a mirror shows the room reflected as points behind its glass: those are hidden (the glass is filled instead)
 		if (bFill && B->Points.IsValid())
 		{
@@ -414,15 +554,19 @@ void APhoneTwinScanActor::BuildExhibition()
 			}
 			if (Glass.Num())
 			{
-				B->Visible.Reserve(B->Points->Num());
-				for (const FLidarPointCloudPoint& P : *B->Points)
+				auto Mirrored = [&Glass](const FLidarPointCloudPoint& P)
 				{
 					const FVector L(P.Location);
-					bool bHide = false;
-					for (const PhoneTwin::FExhGlass& G : Glass) if (G.Behind(L)) { bHide = true; break; }
-					if (bHide) B->Hidden++; else B->Visible.Add(P);
+					for (const PhoneTwin::FExhGlass& G : Glass) if (G.Behind(L)) return true;
+					return false;
+				};
+				if (B->Owner.Num())
+				{
+					TArray<int16> Kept; Kept.Reserve(B->Owner.Num());
+					for (int32 i = 0; i < B->Visible.Num(); i++) if (!Mirrored(B->Visible[i])) Kept.Add(B->Owner[i]);
+					B->Owner = MoveTemp(Kept);
 				}
-				if (B->Hidden == 0) B->Visible.Empty();
+				B->Hidden = B->Visible.RemoveAll(Mirrored);   // keeps the order (Owner)
 			}
 		}
 		// holes in the floor, not under the objects nor in the walls
@@ -438,14 +582,15 @@ void APhoneTwinScanActor::BuildExhibition()
 			TArray<FVector> Fp; TArray<FColor> Fcol;
 			B->FloorMade = PhoneTwin::FillFloorHoles(FloorPts, FloorCols, Blocked, Hash, FP, 4241u, Fp, Fcol);
 			for (const FPhoneTwinExhBuild::FShape& S : B->Shapes)
-				for (int32 i = 0; i < S.FillPos.Num(); i++) { FLidarPointCloudPoint Q = FLidarPointCloudPoint(FVector3f(S.FillPos[i])); Q.Color = S.FillCol[i]; B->Fill.Add(Q); }
-			for (int32 i = 0; i < Fp.Num(); i++) { FLidarPointCloudPoint Q = FLidarPointCloudPoint(FVector3f(Fp[i])); Q.Color = Fcol[i]; B->Fill.Add(Q); }
+				for (int32 i = 0; i < S.FillPos.Num(); i++) { FLidarPointCloudPoint Q = FLidarPointCloudPoint(FVector3f(S.FillPos[i])); Q.Color = S.FillCol[i]; Q.ClassificationID = S.FillCls[i]; B->Fill.Add(Q); }
+			for (int32 i = 0; i < Fp.Num(); i++) { FLidarPointCloudPoint Q = FLidarPointCloudPoint(FVector3f(Fp[i])); Q.Color = Fcol[i]; Q.ClassificationID = PhoneTwin::ExhFormClass(.3, 0); B->Fill.Add(Q); }
 			if (!B->DumpDir.IsEmpty())
 			{
 				PhoneTwinWritePly(B->DumpDir / TEXT("fill.ply"), B->Fill);
 				if (B->Points.IsValid()) PhoneTwinWritePly(B->DumpDir / TEXT("scan.ply"), *B->Points);
 			}
 		}
+		if (!B->WebDir.IsEmpty()) PhoneTwinWriteWeb(*B);
 		B->FillMs = (FPlatformTime::Seconds() - TF) * 1000.0;
 		for (const PhoneTwin::FExhMesh& M : B->Meshes) B->Verts += M.Pos.Num();
 		B->Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
@@ -457,6 +602,14 @@ void APhoneTwinScanActor::ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwin
 {
 	if (Gen != ExhGen || !bExhibitionMode) return;
 	bExhBuilding = false;
+	if (!B->WebDir.IsEmpty())   // baking for the web: scan after scan, then done
+	{
+		for (const FPhoneTwinLocalScan& S : FPhoneTwinSync::LocalScans())
+			if (!IFileManager::Get().FileExists(*(B->WebDir / (S.Id + TEXT(".exhraw")))) && !ExhWebTried.Contains(S.Id)) { ExhWebTried.Add(S.Id); ScanId = S.Id; LoadScan(S.Id); return; }
+		UE_LOG(LogPhoneTwinExh, Log, TEXT("web bake finished"));
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
 	ClearExhibitionScene();
 	const bool bPoints = B->bPoints && bExhPointCloud;
 	ExhSetupCloudLook();
@@ -465,6 +618,8 @@ void APhoneTwinScanActor::ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwin
 	ExhSurfaceMID = SurfMat ? UMaterialInstanceDynamic::Create(SurfMat, this) : nullptr;
 	ExhFloorMID = SurfMat ? UMaterialInstanceDynamic::Create(SurfMat, this) : nullptr;
 	ExhDustMID = DustMat ? UMaterialInstanceDynamic::Create(DustMat, this) : nullptr;
+	UMaterialInterface* BitsMat = bPoints ? PhoneTwin::GetExhBitsMaterial() : nullptr;
+	ExhBitsMID = BitsMat ? UMaterialInstanceDynamic::Create(BitsMat, this) : nullptr;
 
 	// the point cloud: the dust grid as a texture, and the points made in the holes as a second cloud with the same look
 	if (bPoints)
@@ -485,7 +640,7 @@ void APhoneTwinScanActor::ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwin
 				ExhRevealTex->UpdateResource();
 			}
 			ExhUploadReveal(true);
-			for (UMaterialInstanceDynamic* Mid : { ExhPointsMID.Get(), ExhFillMID.Get() }) if (Mid) Mid->SetTextureParameterValue(TEXT("PT_Reveal"), ExhRevealTex);
+			for (UMaterialInstanceDynamic* Mid : { ExhPointsMID.Get(), ExhFillMID.Get(), ExhBitsMID.Get() }) if (Mid) Mid->SetTextureParameterValue(TEXT("PT_Reveal"), ExhRevealTex);
 		}
 		if (B->Fill.Num())
 		{
@@ -497,7 +652,7 @@ void APhoneTwinScanActor::ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwin
 			ExhFillCloud->SetPointCloud(ExhFillData);
 			if (ExhFillMID) ExhFillCloud->SetMaterial(0, ExhFillMID);
 			ExhFillCloud->ScalingMethod = PointScaling;
-			ExhFillCloud->SetPointShape(bRoundPoints ? ELidarPointCloudSpriteShape::Circle : ELidarPointCloudSpriteShape::Square);
+			ExhFormLook(ExhFillCloud);
 			ExhFillCloud->SetVisibility(ExhFillMode > 0);
 		}
 		SetPointSize(PointSize);
@@ -628,6 +783,49 @@ void APhoneTwinScanActor::ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwin
 		ExhHalo->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 
+	// bits: squares in the points' colours that come loose from what is bare (full interaction). Each sits on one point of the
+	// scan (or a made one) and has no size until then.
+	if (bPoints && ExhBitsMID && ExhBits > 0 && B->Points.IsValid())
+	{
+		const TArray<FLidarPointCloudPoint>& Scan = B->Visible.Num() ? B->Visible : *B->Points;
+		const int32 Total = Scan.Num() + B->Fill.Num();
+		if (Total > 0)
+		{
+			FRandomStream Rng(104729 + (int32)Gen);
+			TArray<FVector> V, N; TArray<FVector2D> UV0, UV1; TArray<FColor> Col; TArray<int32> T;
+			V.Reserve(ExhBits * 4); N.Reserve(ExhBits * 4); UV0.Reserve(ExhBits * 4); UV1.Reserve(ExhBits * 4); Col.Reserve(ExhBits * 4); T.Reserve(ExhBits * 6);
+			for (int32 i = 0; i < ExhBits; i++)
+			{
+				// squares of a light or strong colour only: a dark one in front of something bright looks like a hole
+				const float Pick = Rng.FRand();   // 2 = hanging in front of the object, 1 = large, 0 = small
+				const FVector2D Sd(Rng.FRand(), Pick < .0008f ? 2.0 : Pick < .012f ? 1.0 : 0.0);
+				const int32 Least = Sd.Y > .5 ? 120 : 80;
+				int32 k = 0;
+				for (int32 Try = 0; Try < 8; Try++)
+				{
+					k = Rng.RandRange(0, Total - 1);
+					const FColor& Cq = k < Scan.Num() ? Scan[k].Color : B->Fill[k - Scan.Num()].Color;
+					if (FMath::Max3(Cq.R, Cq.G, Cq.B) >= Least) break;
+				}
+				const FLidarPointCloudPoint& Q = k < Scan.Num() ? Scan[k] : B->Fill[k - Scan.Num()];
+				const FVector P(Q.Location);
+				FVector Out = B->RoomCentre - P; Out.Z *= .3;   // into the room: off the walls and the furniture along them
+				Out = (Out.GetSafeNormal() + FVector(0, 0, .55)).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+				const int32 b = V.Num();
+				for (int32 j = 0; j < 4; j++) { V.Add(P); N.Add(Out); UV1.Add(Sd); Col.Add(Q.Color); }
+				UV0.Add(FVector2D(-1, -1)); UV0.Add(FVector2D(1, -1)); UV0.Add(FVector2D(1, 1)); UV0.Add(FVector2D(-1, 1));
+				T.Append({ b, b + 1, b + 2, b, b + 2, b + 3 });
+			}
+			ExhBitsMesh = NewMesh(TEXT("ExhBits"));
+			ExhBitsMesh->CreateMeshSection(0, V, T, N, UV0, UV1, TArray<FVector2D>(), TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
+			ExhBitsMesh->SetMaterial(0, ExhBitsMID);
+			ExhBitsMesh->SetCastShadow(false);
+			ExhBitsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			ExhBitsMesh->SetBoundsScale(1.3f);
+			ExhBitsMesh->SetVisibility(false);
+		}
+	}
+
 	// lights: the visitor (moves, casts shadows) and a soft fill that only comes up for the review
 	auto NewLight = [this](const TCHAR* Name)
 	{
@@ -667,7 +865,7 @@ void APhoneTwinScanActor::ApplyExhibitionBuild(uint32 Gen, TSharedPtr<FPhoneTwin
 	if (bPoints)
 	{
 		const bool bMat = ExhPointsMID != nullptr;
-		ExhStatus = FString::Printf(TEXT("점구름 %s개%s + 빈 곳을 채운 점 %s개 (사물 %s · 바닥 %s) · 사물 %d개 (%s)%s · 먼지 격자 %d×%d×%d (%.1f cm) · %.0f ms%s"),
+		ExhStatus = FString::Printf(TEXT("점구름 %s개%s + 사물의 형태에 맞춰 깐 점 %s개 (사물 %s · 바닥 %s) · 사물 %d개 (%s)%s · 먼지 격자 %d×%d×%d (%.1f cm) · %.0f ms%s"),
 			*FText::AsNumber(PointCount).ToString(), B->Hidden ? *FString::Printf(TEXT(" (거울에 비친 점 %s개 숨김)"), *FText::AsNumber(B->Hidden).ToString()) : TEXT(""), *FText::AsNumber(B->Fill.Num()).ToString(), *FText::AsNumber(B->Fill.Num() - B->FloorMade).ToString(), *FText::AsNumber(B->FloorMade).ToString(),
 			Made, *Kinds, ExhFillMode == 0 ? TEXT(" · 채우기 꺼짐") : TEXT(""), ExhVol.N.X, ExhVol.N.Y, ExhVol.N.Z, ExhVol.Cell, B->Ms,
 			bMat && DustMat ? TEXT("") : TEXT(" · ⚠ 전시용 머티리얼 없음 (PhoneTwin.SaveMaterial 후 다시 패키징)"));
@@ -704,8 +902,9 @@ void APhoneTwinScanActor::TickExhibition(float Dt)
 	ExhFpsFrames++; ExhFpsTime += Dt;
 	if (ExhFpsTime >= 10.0)
 	{
-		UE_LOG(LogPhoneTwinExh, Log, TEXT("exhibition: %.0f fps · %s · bare voxels %d"), ExhFpsFrames / ExhFpsTime,
-			ExhPhase == EExhPhase::Visiting ? TEXT("visiting") : ExhPhase == EExhPhase::Review ? TEXT("review") : TEXT("waiting"), ExhVol.Active.Num());
+		UE_LOG(LogPhoneTwinExh, Log, TEXT("exhibition: %.0f fps · %s · bare voxels %d · full %.0f%% · game %.1f render %.1f gpu %.1f ms"), ExhFpsFrames / ExhFpsTime,
+			ExhPhase == EExhPhase::Visiting ? TEXT("visiting") : ExhPhase == EExhPhase::Review ? TEXT("review") : TEXT("waiting"), ExhVol.Active.Num(), ExhFull * 100.f,
+			FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
 		ExhFpsFrames = 0; ExhFpsTime = 0;
 	}
 
@@ -743,16 +942,50 @@ void APhoneTwinScanActor::TickExhibition(float Dt)
 	}
 	if (ExhDustMID)
 	{
+		ExhTouchLight(ExhDustMID, true);
 		const FTransform& T = GetActorTransform();
 		const FVector L = T.TransformPosition(ExhLightPos), H = T.TransformPosition(Probe);
 		ExhDustMID->SetVectorParameterValue(TEXT("PT_DL"), FLinearColor(L.X, L.Y, L.Z, 170.f * FMath::Max(.05f, ExhFade)));
 		ExhDustMID->SetVectorParameterValue(TEXT("PT_DH"), FLinearColor(H.X, H.Y, H.Z, ExhSweep));
-		ExhDustMID->SetVectorParameterValue(TEXT("PT_DT"), FLinearColor(Time, .35f, ExhDustBrightness, ExhDustLitGain * ExhFade));
-		ExhDustMID->SetVectorParameterValue(TEXT("PT_DX"), FLinearColor(FMath::Lerp(34.f, 16.f, ExhZoom), ExhFade * FMath::Lerp(1.f, .45f, ExhZoom), 0, 1));   // smaller and softer up close
+		// at full interaction the grey motes and the visitor's light step back: the object's own colours are the light
+		const float Fu = UsingExhPoints() ? ExhFullEase() : 0.f;
+		ExhDustMID->SetVectorParameterValue(TEXT("PT_DT"), FLinearColor(Time, .35f, ExhDustBrightness * (1.f - .6f * Fu), ExhDustLitGain * ExhFade * (1.f - .95f * Fu)));
+		ExhDustMID->SetVectorParameterValue(TEXT("PT_DX"), FLinearColor(FMath::Lerp(34.f, 16.f, ExhZoom) * (1.f - .45f * Fu), ExhFade * FMath::Lerp(1.f, .45f, ExhZoom) * (1.f - .6f * Fu), 0, 1));   // smaller and softer up close
 	}
 	if (UsingExhPoints()) ExhUpdatePointParams();
 	ExhUpdateCamera(Dt);
 	ExhUpdateOverlay();
+}
+
+double APhoneTwinScanActor::ExhTouchFront() const
+{
+	if (ExhTouchGain <= 0 || !GetWorld()) return 0;
+	double F = 0; const double Now = GetWorld()->GetTimeSeconds();
+	for (const PhoneTwin::FTouchWave& W : Waves)
+	{
+		const double Age = Now - W.Start;
+		if (W.Amp > 0 && Age >= 0 && Age < ExhTouchSeconds) F = FMath::Max(F, ExhTouchReach * FMath::Pow(Age / ExhTouchSeconds, 1.0 / 1.15));   // GExhTouchLight's front
+	}
+	return F;
+}
+
+void APhoneTwinScanActor::ExhTouchLight(UMaterialInstanceDynamic* M, bool bWorld) const
+{
+	if (!M || !GetWorld()) return;
+	static const FName WName[4] = { TEXT("PT_W0"), TEXT("PT_W1"), TEXT("PT_W2"), TEXT("PT_W3") };
+	const double Now = GetWorld()->GetTimeSeconds(), Life = ExhTouchSeconds * 1.45 + ExhTouchLinger * 4.0;
+	FLinearColor Amps(0, 0, 0, 0);
+	for (int32 k = 0; k < 4; k++)
+	{
+		const PhoneTwin::FTouchWave& W = Waves[k];
+		const double Age = Now - W.Start;
+		const bool bOn = ExhTouchGain > 0 && W.Amp > 0 && Age >= 0 && Age < Life;
+		const FVector At = bWorld ? GetActorTransform().TransformPosition(FVector(W.At)) : FVector(W.At);
+		M->SetVectorParameterValue(WName[k], FLinearColor(At.X, At.Y, At.Z, bOn ? (float)Age : -1.f));
+		Amps.Component(k) = bOn ? W.Amp : 0.f;
+	}
+	M->SetVectorParameterValue(TEXT("PT_WA"), Amps);
+	M->SetVectorParameterValue(TEXT("PT_WP"), FLinearColor(ExhTouchReach, ExhTouchSeconds, ExhTouchLinger, ExhTouchGain));
 }
 
 void APhoneTwinScanActor::ExhUpdatePointParams()
@@ -764,10 +997,31 @@ void APhoneTwinScanActor::ExhUpdatePointParams()
 	FLinearColor A(0, 0, 0, 4), Bv(1, 1, 1, 1), C(0, 0, 0, 0);   // no grid yet: all dust
 	if (ExhVol.IsValid() && ExhRevealTex) ExhVol.Params(A, Bv, C);
 	const float Time = (float)FMath::Fmod(Now, 10000.0);
-	for (int32 k = 0; k < 2; k++)
+	const float K = ExhPointK(), Fu = ExhFullShown();
+	if (ExhShadeMID) ExhShadeMID->SetVectorParameterValue(TEXT("PT_ED"), FLinearColor(ExhDepthShade * (1.f - .4f * Fu * ExhDream), 1.5f, 1.f, Fu));
+	if (ExhBitsMID) ExhBitsMID->SetVectorParameterValue(TEXT("PT_BB"), FLinearColor(Fu, ExhBitsDrift, ExhBitsSize * K, ExhBitsGain));
+	if (ExhBitsMesh) ExhBitsMesh->SetVisibility(Fu > .01f);
+	// the object in the hand: at full interaction it is lit as a form and the rest steps back
+	if (ExhObjs.IsValidIndex(ExhFocus) && ExhObjs[ExhFocus].Box.IsValid)
 	{
-		UMaterialInstanceDynamic* M = k ? ExhFillMID.Get() : ExhPointsMID.Get();
+		const FVector Fc = ExhObjs[ExhFocus].Box.GetCenter(), Fe = ExhObjs[ExhFocus].Box.GetExtent() + FVector(5.0);
+		const float Dt = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f;
+		const bool bSnap = ExhFull < .02f || ExhFocusHalf.IsZero();
+		ExhFocusMid = bSnap ? Fc : FMath::VInterpTo(ExhFocusMid, Fc, Dt, 2.5f);
+		ExhFocusHalf = bSnap ? Fe : FMath::VInterpTo(ExhFocusHalf, Fe, Dt, 2.5f);
+	}
+	const FLinearColor Fb(ExhFocusMid.X, ExhFocusMid.Y, ExhFocusMid.Z, ExhFocusHalf.IsZero() ? 0.f : ExhFullEase() * (1.f - ExhReview) * ExhFocusLight), Fh(ExhFocusHalf.X, ExhFocusHalf.Y, ExhFocusHalf.Z, 0);
+	for (int32 k = 0; k < 3; k++)
+	{
+		UMaterialInstanceDynamic* M = k == 2 ? ExhBitsMID.Get() : k ? ExhFillMID.Get() : ExhPointsMID.Get();
 		if (!M) continue;
+		ExhTouchLight(M, false);
+		M->SetVectorParameterValue(TEXT("PT_EG"), FLinearColor(Fu, ExhFullSaturation, ExhFullContrast, ExhFullTone));
+		M->SetVectorParameterValue(TEXT("PT_FB"), Fb);
+		M->SetVectorParameterValue(TEXT("PT_FH"), Fh);
+		M->SetVectorParameterValue(TEXT("PT_EF"), FLinearColor(ExhFormShade, ExhFormEdges, 0, 0));
+		M->SetVectorParameterValue(TEXT("PT_EX"), FLinearColor(ExhDream, ExhShineShare, ExhShineGain, ExhScatterCm));
+		M->SetVectorParameterValue(TEXT("PT_EP"), FLinearColor(ExhDustPointCm * K, ExhBarePointCm * K, ExhGrainCm * K, ExhFullGlow));
 		M->SetVectorParameterValue(TEXT("PT_Org"), FLinearColor(O.X, O.Y, O.Z, FMath::DegreesToRadians(T.Rotator().Yaw)));
 		M->SetVectorParameterValue(TEXT("PT_RV0"), A);
 		M->SetVectorParameterValue(TEXT("PT_RV1"), Bv);
@@ -776,7 +1030,7 @@ void APhoneTwinScanActor::ExhUpdatePointParams()
 		M->SetVectorParameterValue(TEXT("PT_EA"), FLinearColor(ExhReview, Time, bExhPreview ? 1.f : 0.f, ExhFillMode == 2 ? 1.f : 0.f));
 		M->SetVectorParameterValue(TEXT("PT_EB"), FLinearColor(ExhPointDust * (1.f + .8f * ExhReview), ExhPointDustLit, ExhPointGain, ExhEdgeGlow));
 		M->SetVectorParameterValue(TEXT("PT_EL"), FLinearColor(ExhLightPos.X, ExhLightPos.Y, ExhLightPos.Z + 30.0, ExhLightRadius * .35f));
-		M->SetVectorParameterValue(TEXT("PT_EH"), FLinearColor(k ? 1.f : 0.f, ExhFade, ExhDustStir, ExhPointGamma));
+		M->SetVectorParameterValue(TEXT("PT_EH"), FLinearColor(k == 1 ? 1.f : 0.f, ExhFade, ExhDustStir, ExhPointGamma));
 	}
 }
 
@@ -817,7 +1071,7 @@ void APhoneTwinScanActor::ExhUpdateDust(float Dt)
 	{
 		// the point cloud: the dust is one grid over the whole room. The hand sweeps it wherever it goes (objects, walls,
 		// the floor); the longer it stays at an object, the wider it sweeps; what it left settles back after a while.
-		float Sweep = 0; double Radius = ExhRevealStart;
+		float Sweep = 0; double Radius = ExhRevealStart; bool bAt = false, bHeld = ExhTouchGain <= 0;
 		for (FExhObj& X : ExhObjs)
 		{
 			if (!Objects.IsValidIndex(X.Obj) || X.bShell) continue;
@@ -827,15 +1081,38 @@ void APhoneTwinScanActor::ExhUpdateDust(float Dt)
 			const double Grow = X.NearSince < 0 ? 0.0 : FMath::Clamp((Now - X.NearSince) / FMath::Max(.1f, ExhRevealGrowSeconds), 0.0, 1.0);
 			const double R = FMath::Lerp((double)ExhRevealStart, (double)FMath::Max(ExhRevealStart, ExhRevealRadius), Grow);
 			Radius = FMath::Max(Radius, R);
-			if (D < R) { X.LastNear = Now; Sweep = 1; }
+			if (D < R)
+			{
+				X.LastNear = Now; Sweep = 1; bAt = true;
+				if (Sounds.IsValidIndex(X.Obj) && Sounds[X.Obj].bLit) X.bHeld = true;
+				bHeld |= X.bHeld;
+			}
+			else X.bHeld = false;
 		}
-		if (bVisit)
+		// the hand touched an object and stays: towards full interaction (it fades in 3 s when the hand leaves)
+		ExhFull = FMath::Clamp(ExhFull + (bAt && bHeld ? Dt / FMath::Max(.5f, ExhFullSeconds) : -Dt / 3.f), 0.f, 1.f);
+		if (bAt) Radius = FMath::Lerp(Radius, FMath::Max(Radius, (double)ExhFullRadius), (double)ExhFullEase());
+		// a touch: the dust comes off as far as its light has spread, not all at once
+		const double Front = ExhTouchFront();
+		if (Front > 0) Radius = FMath::Min(Radius, FMath::Max((double)ExhRevealRadius, Front));
+		if (bVisit && Sweep == 0)
 		{
 			FVector Np;
-			if (Sweep == 0 && !Grid.IsEmpty() && Grid.Nearest(Probe, Radius, -1e9, Np) < Radius) Sweep = 1;   // a wall, the floor
-			ExhVol.Sweep(Probe, Radius, Dt, 5.0, Now);
+			if (!Grid.IsEmpty() && Grid.Nearest(Probe, Radius, -1e9, Np) < Radius) Sweep = 1;   // a wall, the floor
 		}
-		if (!bExhPreview) ExhVol.Settle(Dt, ExhRefillSeconds, ExhRefillDelay, Now);
+		// 30 times a second (as the texture is sent): a wide sweep goes through half a million voxels
+		if ((ExhSweepDt += Dt) >= 1.0 / 30.0)
+		{
+			if (bVisit) ExhVol.Sweep(Probe, Radius, ExhSweepDt, 5.0, Now);
+			// the hand stays: the dust comes off the whole object, outwards from the hand
+			if (bAt && ExhFull > 0 && ExhObjs.IsValidIndex(ExhFocus) && ExhObjs[ExhFocus].Box.IsValid)
+			{
+				const double Whole = ExhFullEase() * (ExhObjs[ExhFocus].Box.GetSize().Size() + 40.0) * 1.25;
+				ExhVol.SweepOf(ExhObjs[ExhFocus].Voxels, Probe, Front > 0 ? FMath::Min(Whole, Front * 1.1) : Whole, ExhSweepDt, 5.0, Now);
+			}
+			if (!bExhPreview) ExhVol.Settle(ExhSweepDt, ExhRefillSeconds, ExhRefillDelay, Now);
+			ExhSweepDt = 0;
+		}
 		ExhSweep = FMath::FInterpTo(ExhSweep, Sweep, Dt, Sweep > ExhSweep ? 6.f : 1.2f);
 		if ((ExhRevealUpload += Dt) >= 1.0 / 30.0) { ExhRevealUpload = 0; ExhUploadReveal(false); }
 		if ((ExhShareTimer += Dt) >= .25) { ExhShareTimer = 0; for (FExhObj& X : ExhObjs) if (!X.bShell) X.Share = ExhShare(X); }
@@ -880,7 +1157,8 @@ void APhoneTwinScanActor::ExhStartVisit()
 {
 	const double Now = GetWorld()->GetTimeSeconds();
 	ExhPhase = EExhPhase::Visiting; ExhVisitStart = Now; ExhVisitEnd = Now;
-	ExhPath.Reset(); ExhFocus = -1; ExhSavedFile.Reset();
+	ExhPath.Reset(); ExhFocus = -1; ExhSavedFile.Reset(); ExhFull = 0;
+	for (PhoneTwin::FTouchWave& W : Waves) if (Now - W.Start > 1.0) W = PhoneTwin::FTouchWave();
 	for (FExhObj& X : ExhObjs) { X.Dust.Clear(); X.bDirty = true; X.NearSec = X.ContactSec = 0; X.NearSince = -1; X.LastNear = -1e9; X.Share = 0; }
 	if (ExhVol.IsValid()) { ExhVol.SetAll(false); ExhUploadReveal(true); }   // the point cloud: all under dust again, the record cleared
 	UE_LOG(LogPhoneTwinExh, Log, TEXT("visit started (%s)"), *InputText());
@@ -894,7 +1172,7 @@ void APhoneTwinScanActor::ExhEndVisit()
 	ExhFocus = -1;
 	for (FExhObj& X : ExhObjs) if (!X.bShell) X.Share = ExhShare(X);
 	ExhSaveVisit();
-	int32 Touched = 0; for (const FExhObj& X : ExhObjs) if (!X.bShell && (X.ContactSec > .2 || X.Share > .02f)) Touched++;
+	int32 Touched = 0; for (const FExhObj& X : ExhObjs) if (!X.bShell && ExhTouched(X, X.Share)) Touched++;
 	UE_LOG(LogPhoneTwinExh, Log, TEXT("visit ended: %.0f s, %d objects touched, saved %s"), ExhVisitEnd - ExhVisitStart, Touched, *ExhSavedFile);
 }
 
@@ -970,12 +1248,15 @@ void APhoneTwinScanActor::ExhUpdateCamera(float Dt)
 		// the hand is at an object: in close, looking over the visitor's shoulder at the spot the hand is working on
 		const FExhObj& X = ExhObjs[ExhFocus];
 		const FVector Near = Objects[X.Obj].HandNear;
-		WantAim = FMath::Lerp(Near, ExhLightPos, .5);
+		const double Fu = UsingExhPoints() ? ExhFullEase() : 0.0;   // full interaction: more of the object in view, drifting slowly around it
+		WantAim = FMath::Lerp(FMath::Lerp(Near, ExhLightPos, .5), X.Box.GetCenter(), .55 * Fu);
+		ExhFocusPt = FMath::VInterpTo(ExhFocusPt, Near, Dt, 2.5f);
 		FVector Dir = Near - ExhLightPos; Dir.Z = 0;
 		if (Dir.SizeSquared() < 25.0) { Dir = ExhCamAim - ExhCamPos; Dir.Z = 0; }
 		Dir = Dir.GetSafeNormal(UE_SMALL_NUMBER, FVector(1, 0, 0));
+		Dir = FRotator(0, 14.0 * Fu * FMath::Sin(GetWorld()->GetTimeSeconds() * .17), 0).RotateVector(Dir);
 		const double Ext = FMath::Min(X.Box.GetExtent().GetMax(), 70.0);
-		const double Dist = FMath::Clamp(Ext * 2.4 + 90.0, 130.0, 280.0);
+		const double Dist = FMath::Clamp(Ext * 2.4 + 90.0, 130.0, 280.0) * (1.0 + .1 * Fu + .08 * Fu * FMath::Sin(GetWorld()->GetTimeSeconds() * .13));
 		// over the visitor's shoulder; if an object stands in the way, higher up, and never behind it (each object's own collision)
 		const FTransform& AT = GetActorTransform();
 		double BestFree = -1;
@@ -1003,7 +1284,8 @@ void APhoneTwinScanActor::ExhUpdateCamera(float Dt)
 			}
 			if (bDone) break;
 		}
-		WantFov = 44.f;
+		// a large object (a bed) at full interaction: a wider view, not a camera further back (that would end up in the wall)
+		WantFov = 44.f + 14.f * (float)(Fu * FMath::Clamp((X.Box.GetExtent().GetMax() - 70.0) / 40.0, 0.0, 1.0));
 	}
 	else
 	{
@@ -1019,8 +1301,24 @@ void APhoneTwinScanActor::ExhUpdateCamera(float Dt)
 	ExhCamAim = FMath::VInterpTo(ExhCamAim, WantAim, Dt, Speed * 1.6f);
 	ExhFov = FMath::FInterpTo(ExhFov, WantFov, Dt, Speed);
 	const FTransform& T = GetActorTransform();
-	OverviewCamera->SetWorldLocationAndRotation(T.TransformPosition(ExhCamPos), T.TransformRotation((ExhCamAim - ExhCamPos).Rotation().Quaternion()));
+	FRotator LookAt = (ExhCamAim - ExhCamPos).Rotation();
+	if (UsingExhPoints()) LookAt.Roll += 1.6f * ExhFullEase() * ExhZoom * FMath::Sin((float)FMath::Fmod(GetWorld()->GetTimeSeconds(), 10000.0) * .21f);
+	OverviewCamera->SetWorldLocationAndRotation(T.TransformPosition(ExhCamPos), T.TransformRotation(LookAt.Quaternion()));
 	OverviewCamera->SetFieldOfView(ExhFov);
+	// focus on what the hand is at; everything nearer or further goes soft: a little on the whole room, some when a touch begins,
+	// melting at full interaction
+	if (!bFocus) ExhFocusPt = FMath::VInterpTo(ExhFocusPt, ExhCamAim, Dt, 1.5f);
+	FPostProcessSettings& S = OverviewCamera->PostProcessSettings;
+	const float Fu = UsingExhPoints() ? ExhFullEase() * ExhZoom : 0.f;
+	const bool bBlur = UsingExhPoints() && ExhFocusStop > 0.f;
+	const float Stop = FMath::Max(.05f, ExhFocusStop), Close = FMath::Lerp(FMath::Loge(Stop * 5.f), FMath::Loge(Stop), Fu);
+	S.bOverride_DepthOfFieldFocalDistance = S.bOverride_DepthOfFieldFstop = S.bOverride_DepthOfFieldMinFstop = S.bOverride_DepthOfFieldSensorWidth = S.bOverride_DepthOfFieldBladeCount = bBlur;
+	S.DepthOfFieldFocalDistance = bBlur ? (float)FMath::Max(30.0, FVector::DotProduct(ExhFocusPt - ExhCamPos, (ExhCamAim - ExhCamPos).GetSafeNormal())) : 0.f;
+	S.DepthOfFieldFstop = FMath::Exp(FMath::Lerp(FMath::Loge(Stop * 5.f), Close, ExhZoom));
+	S.BloomIntensity = FMath::Lerp(1.5f, 2.6f, Fu); S.BloomThreshold = FMath::Lerp(1.f, .5f, Fu);
+	S.bOverride_BloomSizeScale = true; S.BloomSizeScale = FMath::Lerp(4.f, 7.f, Fu);
+	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = .7f * Fu;
+	S.DepthOfFieldMinFstop = S.DepthOfFieldFstop; S.DepthOfFieldSensorWidth = 36.f; S.DepthOfFieldBladeCount = 8;   // wide open: round
 }
 
 // ------------------------------------------------------------------------------------------------ overlay
@@ -1068,6 +1366,7 @@ void APhoneTwinScanActor::ExhUpdateOverlay()
 			L.Value = D < 100.0 ? FString::Printf(TEXT("%.1f cm"), D) : FString::Printf(TEXT("%.2f m"), D / 100.0);
 			L.Alpha = (float)(.18 + .82 * FMath::Pow(FMath::Clamp(1.0 - D / ExhLineRange, 0.0, 1.0), 1.3));
 			L.bFocus = Near[k].Value == ExhFocus;
+			if (UsingExhPoints()) L.Alpha *= 1.f - (L.bFocus ? .3f : .65f) * ExhFullEase();   // the lines step back when the picture is at its fullest
 			L.Name = ExhObjName(ExhObjs[Near[k].Value]);
 			F.Lines.Add(L);
 		}
@@ -1097,7 +1396,7 @@ void APhoneTwinScanActor::ExhUpdateOverlay()
 			if (X.bShell || !Objects.IsValidIndex(X.Obj)) continue;
 			Shown++;
 			const float Share = UsingExhPoints() ? X.Share : X.Dust.EverShare();
-			if (X.ContactSec > .2 || Share > .02f) Rows.Add({ ExhObjName(X), X.NearSec, X.ContactSec, Share });   // touched: dust came off, or the hand was on it
+			if (ExhTouched(X, Share)) Rows.Add({ ExhObjName(X), X.NearSec, X.ContactSec, Share });   // touched: dust came off, or the hand was on it
 		}
 		Rows.Sort([](const FRow& A, const FRow& B) { return A.Share > B.Share || (A.Share == B.Share && A.Near > B.Near); });
 		F.ReviewTitle = FString::Printf(TEXT("%d초 머묾   ·   만진 사물 %d / %d"), FMath::FloorToInt(F.Seconds), Rows.Num(), Shown);
@@ -1137,8 +1436,8 @@ void APhoneTwinScanActor::ExhUpdateOverlay()
 	const TCHAR* PhaseKo = ExhPhase == EExhPhase::Visiting ? TEXT("체험 중") : ExhPhase == EExhPhase::Review ? TEXT("지난 체험 — 다음 관객이 오면 새로 시작") : TEXT("관객을 기다리는 중");
 	F.Status = FString::Printf(TEXT("EXHIBITION  ·  %s\n%s"), PhaseText, PhaseKo);
 	if (bExhBuilding || ExhObjs.IsEmpty()) F.Status += TEXT("\n") + ExhStatus;
-	if (bExhPreview) F.Status += TEXT("\n미리보기: 먼지를 모두 걷은 모습") + FString(ExhFillMode == 2 ? TEXT(" · 흰 점 = 빈 곳을 채운 점") : TEXT(""));
-	else if (ExhFillMode == 2) F.Status += TEXT("\n흰 점 = 스캔의 빈 곳을 채운 점");
+	if (bExhPreview) F.Status += TEXT("\n미리보기: 먼지를 모두 걷은 모습") + FString(ExhFillMode == 2 ? TEXT(" · 흰 점 = 사물의 형태에 맞춰 깐 점") : TEXT(""));
+	else if (ExhFillMode == 2) F.Status += TEXT("\n흰 점 = 사물의 형태에 맞춰 깐 점");
 	if (ExhPhase == EExhPhase::Waiting && !IsStarted()) F.Status += TEXT("\n휴대폰에서 '걷기 테스트 시작'을 누르면 시작합니다");
 	F.Hint = TEXT("P 전시 모드  ·  R 지난 체험  ·  U 정보  ·  Q E 회전  ·  Z X 거리  ·  F6 설정  ·  ESC 종료");
 }
@@ -1160,5 +1459,14 @@ void APhoneTwinScanActor::ExhApplyPostProcess()
 			S.bOverride_BloomThreshold = true; S.BloomThreshold = 1.f;
 			S.bOverride_VignetteIntensity = true; S.VignetteIntensity = .75f;
 		}
+		else S.bOverride_DepthOfFieldFocalDistance = S.bOverride_DepthOfFieldFstop = S.bOverride_DepthOfFieldMinFstop = S.bOverride_DepthOfFieldSensorWidth = S.bOverride_DepthOfFieldBladeCount = S.bOverride_BloomSizeScale = S.bOverride_SceneFringeIntensity = false;
+		S.WeightedBlendables.Array.Reset();
+		if (bOn && UsingExhPoints() && ExhShadeMID) S.AddBlendable(ExhShadeMID.Get(), 1.f);
 	}
+	// how large a blurred highlight may get (share of the screen's width; the engine's own limit is .025)
+	// every point drawn (the renderer's own budget starts at 500 000 and thins the rest out)
+	if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("r.LidarPointBudget"))) V->Set(bExhibitionMode ? 4000000 : 0, ECVF_SetByCode);
+	const TPair<const TCHAR*, float> Limits[] = { { TEXT("r.DOF.Kernel.MaxForegroundRadius"), .028f }, { TEXT("r.DOF.Kernel.MaxBackgroundRadius"), .04f } };
+	for (const TPair<const TCHAR*, float>& L : Limits)
+		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(L.Key)) V->Set(bExhibitionMode ? L.Value : .025f, ECVF_SetByCode);
 }

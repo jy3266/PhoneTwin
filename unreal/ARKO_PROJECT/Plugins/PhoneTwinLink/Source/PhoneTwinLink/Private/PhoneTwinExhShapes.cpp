@@ -542,6 +542,7 @@ namespace PhoneTwin
 					{
 						const double s = -Hs + W * k / Doors;
 						Part(FrontC + Sd * s + AZ * 0, FVector(.35, .3, H.Z - 3), .1);
+						B.M.Lines.Add({ FrontC + Sd * s - AZ * (H.Z - 3), FrontC + Sd * s + AZ * (H.Z - 3), F });
 						for (int32 Lr = -1; Lr <= 1; Lr += 2) Part(FrontC + Sd * (s + Lr * 3.5) + F * 1.3 + AZ * Hz, FVector(.8, 1.3, 7), .6);
 					}
 					if (Doors == 1) Part(FrontC + Sd * (Hs - 6) + F * 1.3 + AZ * Hz, FVector(.8, 1.3, 7), .6);
@@ -555,6 +556,8 @@ namespace PhoneTwin
 					{
 						const double z0 = -H.Z + Hh * k / Rows, z1 = -H.Z + Hh * (k + 1) / Rows;
 						if (k > 0) Part(FrontC + AZ * z0, FVector(Hs - 2, .3, .35), .1);
+						if (k > 0) B.M.Lines.Add({ FrontC + AZ * z0 - Sd * (Hs - 2), FrontC + AZ * z0 + Sd * (Hs - 2), F });
+						if (k == 0 && PerRow == 2) B.M.Lines.Add({ FrontC - AZ * (H.Z - 2), FrontC + AZ * (H.Z - 2), F });   // between the left and the right drawers
 						for (int32 j = 0; j < PerRow; j++)
 						{
 							const double s = PerRow == 1 ? 0 : (j ? 1 : -1) * Hs * .5;
@@ -566,6 +569,7 @@ namespace PhoneTwin
 				else if (Style == TEXT("fridge") && Hh > 60)
 				{
 					Part(FrontC + AZ * (Hh * .15), FVector(Hs - 1.5, .3, .35), .1);
+					B.M.Lines.Add({ FrontC + AZ * (Hh * .15) - Sd * (Hs - 1.5), FrontC + AZ * (Hh * .15) + Sd * (Hs - 1.5), F });
 					Part(FrontC + Sd * (Hs - 6) + F * 1.6 + AZ * (Hh * .3), FVector(.9, 1.6, FMath::Min(22.0, Hh * .12)), .7);
 					Part(FrontC + Sd * (Hs - 6) + F * 1.6 + AZ * (-Hh * .15), FVector(.9, 1.6, FMath::Min(22.0, Hh * .12)), .7);
 					Extra = TEXT(" · 문 2 · 손잡이 2");

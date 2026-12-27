@@ -7,7 +7,7 @@
 namespace PhoneTwin
 {
 	static void FillMeshChunk(const FExhMesh& Mesh, const FPointHash& Scan, const FColorGrid* Own, const FColorGrid* All, FColor Fallback,
-		const FExhFillParams& P, uint32 Seed, int32 T0, int32 T1, TArray<FVector>& OutPos, TArray<FColor>& OutCol);
+		const FExhFillParams& P, uint32 Seed, int32 T0, int32 T1, TArray<FVector>& OutPos, TArray<FColor>& OutCol, TArray<FVector>& OutNrm);
 
 	// ================================================================================================ colours
 	bool FColorGrid::Pick(const FVector& P, const FVector& Normal, double MaxRadius, FRandomStream& Rng, FColor& Out) const
@@ -84,27 +84,37 @@ namespace PhoneTwin
 
 	// ================================================================================================ holes on the predicted shapes
 	int32 FillMeshHoles(const FExhMesh& Mesh, const FPointHash& Scan, const FColorGrid* Own, const FColorGrid* All, FColor Fallback,
-		const FExhFillParams& P, uint32 Seed, TArray<FVector>& OutPos, TArray<FColor>& OutCol)
+		const FExhFillParams& P, uint32 Seed, TArray<FVector>& OutPos, TArray<FColor>& OutCol, TArray<FVector>* OutNrm)
 	{
 		// in chunks of triangles on several threads (a wardrobe is ~20 m² of surface); each chunk has its own random numbers
 		const int32 NT = Mesh.Tri.Num() / 3, Per = 1500, Chunks = FMath::DivideAndRoundUp(NT, Per);
-		TArray<TArray<FVector>> Pos; TArray<TArray<FColor>> Col;
-		Pos.SetNum(Chunks); Col.SetNum(Chunks);
+		TArray<TArray<FVector>> Pos, Nrm; TArray<TArray<FColor>> Col;
+		Pos.SetNum(Chunks); Col.SetNum(Chunks); Nrm.SetNum(Chunks);
 		ParallelFor(Chunks, [&](int32 c)
 		{
-			FillMeshChunk(Mesh, Scan, Own, All, Fallback, P, Seed + 7919u * (uint32)c, c * Per, FMath::Min(NT, (c + 1) * Per), Pos[c], Col[c]);
+			FillMeshChunk(Mesh, Scan, Own, All, Fallback, P, Seed + 7919u * (uint32)c, c * Per, FMath::Min(NT, (c + 1) * Per), Pos[c], Col[c], Nrm[c]);
 		});
 		int32 Made = 0;
-		for (int32 c = 0; c < Chunks; c++) { OutPos.Append(Pos[c]); OutCol.Append(Col[c]); Made += Pos[c].Num(); }
+		for (int32 c = 0; c < Chunks; c++) { OutPos.Append(Pos[c]); OutCol.Append(Col[c]); if (OutNrm) OutNrm->Append(Nrm[c]); Made += Pos[c].Num(); }
 		return Made;
 	}
 
 	void FillMeshChunk(const FExhMesh& Mesh, const FPointHash& Scan, const FColorGrid* Own, const FColorGrid* All, FColor Fallback,
-		const FExhFillParams& P, uint32 Seed, int32 T0, int32 T1, TArray<FVector>& OutPos, TArray<FColor>& OutCol)
+		const FExhFillParams& P, uint32 Seed, int32 T0, int32 T1, TArray<FVector>& OutPos, TArray<FColor>& OutCol, TArray<FVector>& OutNrm)
 	{
 		FRandomStream Rng((int32)Seed);
 		const double S2 = FMath::Max(.04, P.Spacing * P.Spacing);
 		const bool bPlain = Mesh.Plain.Num() == Mesh.Pos.Num();
+		TMap<FIntVector, TArray<FVector3f, TInlineAllocator<3>>> Kept;
+		auto TooClose = [&Kept, &P](const FVector& Pt)
+		{
+			const FIntVector K(FMath::FloorToInt(Pt.X / P.MinDist), FMath::FloorToInt(Pt.Y / P.MinDist), FMath::FloorToInt(Pt.Z / P.MinDist));
+			for (int32 z = -1; z <= 1; z++) for (int32 y = -1; y <= 1; y++) for (int32 x = -1; x <= 1; x++)
+				if (const auto* C = Kept.Find(K + FIntVector(x, y, z)))
+					for (const FVector3f& Q : *C) if (FVector::DistSquared(FVector(Q), Pt) < P.MinDist * P.MinDist) return true;
+			Kept.FindOrAdd(K).Add(FVector3f(Pt));
+			return false;
+		};
 		for (int32 t = T0 * 3; t < T1 * 3 && t + 2 < Mesh.Tri.Num(); t += 3)
 		{
 			const int32 Ia = Mesh.Tri[t], Ib = Mesh.Tri[t + 1], Ic = Mesh.Tri[t + 2];
@@ -142,7 +152,8 @@ namespace PhoneTwin
 						if (Exit < 80.0) continue;
 					}
 				}
-				if (!bGlass && Scan.Covered(Pt, N, P.Lateral, P.Behind, P.Ahead)) continue;   // seen by the scan (the real surface is near)
+				if (P.MinDist > 0 && TooClose(Pt)) continue;
+				if (!P.bDense && !bGlass && Scan.Covered(Pt, N, P.Lateral, P.Behind, P.Ahead)) continue;   // seen by the scan (the real surface is near)
 				FColor Col = Fallback;
 				const int32 Near = Wa >= U && Wa >= V ? Ia : U >= V ? Ib : Ic;
 				if (bPlain && Mesh.Plain[Near])
@@ -152,18 +163,143 @@ namespace PhoneTwin
 					const FColor M = Mesh.Col[Near];
 					Col = FColor((uint8)FMath::Clamp(M.R * L, 0.f, 255.f), (uint8)FMath::Clamp(M.G * L, 0.f, 255.f), (uint8)FMath::Clamp(M.B * L, 0.f, 255.f), 255);
 				}
+				else if (P.bDense && Own && Own->Sample(Pt, 3.5, Col)) {}   // what the scan saw right here
 				else if (!(Own && Own->Pick(Pt, N, 60.0, Rng, Col)) && !(All && All->Pick(Pt, N, 30.0, Rng, Col)))
 				{
 					if (Mesh.Col.IsValidIndex(Near)) Col = Mesh.Col[Near];
 				}
 				// faces turned down or away from the light of the scan were darker in it too
-				const float Sh = N.Z < -.3 ? .74f : N.Z < .3 ? .92f : 1.f;
+				const float Sh = P.bDense ? 1.f : N.Z < -.3 ? .74f : N.Z < .3 ? .92f : 1.f;   // (dense: the shade is drawn by the material)
 				const float Nz = Rng.FRandRange(.94f, 1.06f) * Sh;
 				Col = FColor((uint8)FMath::Clamp(Col.R * Nz, 0.f, 255.f), (uint8)FMath::Clamp(Col.G * Nz, 0.f, 255.f), (uint8)FMath::Clamp(Col.B * Nz, 0.f, 255.f), 255);
 				OutPos.Add(Pt + N * Rng.FRandRange(-P.Jitter, P.Jitter));
 				OutCol.Add(Col);
+				OutNrm.Add(N);
 			}
 		}
+	}
+
+	// ================================================================================================ shapes that read: edges, relief, shade
+	namespace
+	{
+		/** Indices of points on a hash grid. */
+		struct FIndexHash
+		{
+			double Cell = 3; TMap<FIntVector, TArray<int32>> Cells;
+			FIntVector Key(const FVector& P) const { return FIntVector(FMath::FloorToInt(P.X / Cell), FMath::FloorToInt(P.Y / Cell), FMath::FloorToInt(P.Z / Cell)); }
+			void Build(const TArray<FVector>& P, double InCell) { Cell = InCell; for (int32 i = 0; i < P.Num(); i++) Cells.FindOrAdd(Key(P[i])).Add(i); }
+			template <typename FFn> void Near(const FVector& P, double Radius, FFn&& Fn) const
+			{
+				const FIntVector Lo = Key(P - FVector(Radius)), Hi = Key(P + FVector(Radius));
+				for (int32 z = Lo.Z; z <= Hi.Z; z++) for (int32 y = Lo.Y; y <= Hi.Y; y++) for (int32 x = Lo.X; x <= Hi.X; x++)
+					if (const TArray<int32>* C = Cells.Find(FIntVector(x, y, z))) for (int32 i : *C) Fn(i);
+			}
+		};
+		constexpr int32 PerTask = 2048;
+		template <typename FFn> void InBlocks(int32 Num, FFn&& Fn)
+		{
+			ParallelFor(FMath::DivideAndRoundUp(Num, PerTask), [&](int32 b) { for (int32 i = b * PerTask; i < FMath::Min(Num, (b + 1) * PerTask); i++) Fn(i); });
+		}
+	}
+
+	void ExhEdges(const TArray<FVector>& Pos, const TArray<FVector>& Nrm, double Radius, TArray<float>& Out)
+	{
+		Out.Init(0.f, Pos.Num());
+		if (Pos.Num() == 0 || Pos.Num() != Nrm.Num() || Radius <= 0) return;
+		FIndexHash H; H.Build(Pos, Radius);
+		TArray<float> Raw; Raw.Init(0.f, Pos.Num());
+		InBlocks(Pos.Num(), [&](int32 i)
+		{
+			// the average direction of the surface around the sample: 1 long on a flat face, .7 on a right-angled edge, shorter in a groove
+			FVector Sum = Nrm[i]; double Sw = 1;
+			H.Near(Pos[i], Radius, [&](int32 j)
+			{
+				if (j == i) return;
+				const double D2 = FVector::DistSquared(Pos[i], Pos[j]);
+				if (D2 > Radius * Radius || FVector::DotProduct(Nrm[i], Nrm[j]) < -.5) return;   // (the other side of a panel does not count)
+				Sum += Nrm[j]; Sw += 1;
+			});
+			const double E = Sw < 4 ? 0.0 : FMath::SmoothStep(.09, .22, 1.0 - Sum.Size() / Sw);
+			Raw[i] = (float)E;
+		});
+		// a small part that is all edge (a handle) would be one white spot: toned down, so it shows as a part and not as a line
+		InBlocks(Pos.Num(), [&](int32 i)
+		{
+			Out[i] = Raw[i];
+			if (Raw[i] < .25f) return;
+			int32 n = 0, e = 0;
+			H.Near(Pos[i], Radius * 1.9, [&](int32 j) { if (FVector::DistSquared(Pos[i], Pos[j]) < Radius * Radius * 3.6) { n++; if (Raw[j] > .4f) e++; } });
+			if (n > 0) Out[i] *= 1.f - .55f * FMath::SmoothStep(.7f, .95f, (float)e / n);
+		});
+	}
+
+	void ExhEven(TArray<FVector>& Pos, TArray<FVector>& Nrm, TArray<FColor>& Col, double MinDist)
+	{
+		if (Pos.Num() != Nrm.Num() || Pos.Num() != Col.Num() || MinDist <= 0) return;
+		TMap<FIntVector, TArray<FVector3f, TInlineAllocator<3>>> Kept; Kept.Reserve(Pos.Num());
+		const double D2 = MinDist * MinDist;
+		int32 n = 0;
+		for (int32 i = 0; i < Pos.Num(); i++)
+		{
+			const FIntVector K(FMath::FloorToInt(Pos[i].X / MinDist), FMath::FloorToInt(Pos[i].Y / MinDist), FMath::FloorToInt(Pos[i].Z / MinDist));
+			bool bNear = false;
+			for (int32 z = -1; z <= 1 && !bNear; z++) for (int32 y = -1; y <= 1 && !bNear; y++) for (int32 x = -1; x <= 1 && !bNear; x++)
+				if (const auto* C = Kept.Find(K + FIntVector(x, y, z)))
+					for (const FVector3f& Q : *C) if (FVector::DistSquared(FVector(Q), Pos[i]) < D2) { bNear = true; break; }
+			if (bNear) continue;
+			Kept.FindOrAdd(K).Add(FVector3f(Pos[i]));
+			Pos[n] = Pos[i]; Nrm[n] = Nrm[i]; Col[n] = Col[i]; n++;
+		}
+		Pos.SetNum(n); Nrm.SetNum(n); Col.SetNum(n);
+	}
+
+	void ExhConform(TArray<FVector>& Pos, const TArray<FVector>& Nrm, TArray<FVector>& Points, TArray<int32>& PointSample, double Relief)
+	{
+		PointSample.Init(-1, Points.Num());
+		if (Pos.Num() == 0 || Pos.Num() != Nrm.Num() || Points.Num() == 0) return;
+		const double Reach = Relief > 2.0 ? Relief + 1.0 : 3.5, Keep = Relief > 2.0 ? .35 : .15;
+		FIndexHash Hp; Hp.Build(Points, 4.0);
+		TArray<float> D; D.Init(0.f, Pos.Num());
+		InBlocks(Pos.Num(), [&](int32 i)
+		{
+			double Sw = 0, Sh = 0;
+			Hp.Near(Pos[i], FMath::Max(Reach, 4.5), [&](int32 j)
+			{
+				const FVector V = Points[j] - Pos[i];
+				const double H = FVector::DotProduct(V, Nrm[i]), L2 = V.SizeSquared() - H * H;
+				if (FMath::Abs(H) > Reach || L2 > 20.0) return;
+				const double W = FMath::Exp(-L2 / 10.0); Sw += W; Sh += W * H;
+			});
+			D[i] = (float)FMath::Clamp(Sh / (Sw + .5), -Relief, Relief);
+		});
+		FIndexHash Hs; Hs.Build(Pos, 4.0);
+		InBlocks(Points.Num(), [&](int32 j)
+		{
+			double Best = 1e9, Bh = 0; int32 Bi = -1;
+			Hs.Near(Points[j], Reach, [&](int32 i)
+			{
+				const FVector V = Points[j] - Pos[i];
+				const double H = FVector::DotProduct(V, Nrm[i]), L2 = V.SizeSquared() - H * H;
+				if (FMath::Abs(H) > Reach || L2 > 4.0) return;
+				const double Score = L2 + H * H * .5;
+				if (Score < Best) { Best = Score; Bh = H; Bi = i; }
+			});
+			PointSample[j] = Bi;
+			if (Bi >= 0) Points[j] -= Nrm[Bi] * (Bh - D[Bi]) * (1.0 - Keep);
+		});
+		for (int32 i = 0; i < Pos.Num(); i++) Pos[i] += Nrm[i] * (double)D[i];
+	}
+
+	double ExhShade(const FVector& N)
+	{
+		static const FVector A = FVector(.8, .45, .1).GetSafeNormal(), B = FVector(-.35, .9, 0).GetSafeNormal();
+		return FMath::Clamp(.2 + .62 * FMath::Max(0.0, N.Z) + .3 * FMath::Abs(FVector::DotProduct(N, A)) + .08 * FMath::Max(0.0, FVector::DotProduct(N, B)) - .12 * FMath::Max(0.0, -N.Z), 0.0, 1.0);
+	}
+
+	uint8 ExhFormClass(double Shade, double Edge)
+	{
+		if (Edge > .25) return (uint8)(24 + FMath::Clamp(FMath::RoundToInt((Edge - .25) / .75 * 7.0), 0, 7));
+		return (uint8)(1 + FMath::Clamp(FMath::RoundToInt(Shade * 22.0), 0, 22));
 	}
 
 	// ================================================================================================ a mirror's glass
@@ -379,22 +515,26 @@ namespace PhoneTwin
 	bool FRevealVolume::Sweep(const FVector& Hand, double Radius, double DeltaSeconds, double Rate, double Time)
 	{
 		if (!IsValid() || Radius <= 0) return false;
-		const double Hold = Radius * 1.6, Inner = Radius * .55;   // what is just around the hand does not settle back yet
+		const double Hold = FMath::Min(Radius * 1.6, Radius + 25.0), Inner = Radius * .55;   // what is just around the hand does not settle back yet
 		const float K = 1.f - FMath::Exp(-(float)(Rate * DeltaSeconds));
 		const FVector G0 = (Hand - FVector(Hold) - Min) / Cell, G1 = (Hand + FVector(Hold) - Min) / Cell;
 		const int32 X0 = FMath::Max(0, FMath::FloorToInt(G0.X)), Y0 = FMath::Max(0, FMath::FloorToInt(G0.Y)), Z0 = FMath::Max(0, FMath::FloorToInt(G0.Z));
 		const int32 X1 = FMath::Min(N.X - 1, FMath::FloorToInt(G1.X)), Y1 = FMath::Min(N.Y - 1, FMath::FloorToInt(G1.Y)), Z1 = FMath::Min(N.Z - 1, FMath::FloorToInt(G1.Z));
 		bool bChanged = false;
+		const double Hold2 = Hold * Hold, Radius2 = Radius * Radius;
 		for (int32 z = Z0; z <= Z1; z++)
 			for (int32 y = Y0; y <= Y1; y++)
+			{
+				const double Yz2 = FMath::Square(Min.Z + (z + .5) * Cell - Hand.Z) + FMath::Square(Min.Y + (y + .5) * Cell - Hand.Y);
+				if (Yz2 >= Hold2) continue;
 				for (int32 x = X0; x <= X1; x++)
 				{
-					const FVector Ctr = Min + (FVector(x, y, z) + FVector(.5)) * Cell;
-					const double D = FVector::Dist(Ctr, Hand);
-					if (D >= Hold) continue;
+					const double D2 = Yz2 + FMath::Square(Min.X + (x + .5) * Cell - Hand.X);
+					if (D2 >= Hold2) continue;
 					const int32 I = Index(x, y, z);
 					Touch[I] = (float)Time;
-					if (D >= Radius) continue;
+					if (D2 >= Radius2 || NowF[I] >= 1.f) continue;   // most of a wide sweep is bare already
+					const double D = FMath::Sqrt(D2);
 					const float T = 1.f - (float)FMath::SmoothStep(Inner, Radius, D);
 					if (T <= NowF[I]) continue;
 					if (NowF[I] <= 0.f) Active.Add(I);
@@ -402,6 +542,29 @@ namespace PhoneTwin
 					Write(I);
 					bChanged = true;
 				}
+			}
+		return bChanged;
+	}
+
+	bool FRevealVolume::SweepOf(const TArray<int32>& Voxels, const FVector& Hand, double Radius, double DeltaSeconds, double Rate, double Time)
+	{
+		if (!IsValid() || Radius <= 0) return false;
+		const float K = 1.f - FMath::Exp(-(float)(Rate * DeltaSeconds));
+		bool bChanged = false;
+		for (int32 I : Voxels)
+		{
+			if (!NowF.IsValidIndex(I)) continue;
+			const FIntVector C = Coord(I);
+			const double D = FVector::Dist(Min + FVector(C.X + .5, C.Y + .5, C.Z + .5) * Cell, Hand);
+			if (D >= Radius) continue;
+			Touch[I] = (float)Time;
+			const float T = 1.f - (float)FMath::SmoothStep(Radius * .8, Radius, D);
+			if (NowF[I] >= 1.f || T <= NowF[I]) continue;
+			if (NowF[I] <= 0.f) Active.Add(I);
+			NowF[I] = FMath::Min(T, NowF[I] + (T - NowF[I]) * K + .004f);
+			Write(I);
+			bChanged = true;
+		}
 		return bChanged;
 	}
 

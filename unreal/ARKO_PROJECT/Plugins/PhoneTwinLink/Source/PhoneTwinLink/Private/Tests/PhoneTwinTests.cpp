@@ -1,3 +1,4 @@
+#include "Algo/Sort.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -240,11 +241,13 @@ bool FPhoneTwinGlowTest::RunTest(const FString&)
 	TestTrue(TEXT("immersive: far dust drifts"), FarMoved > FarN * 0.9);
 
 	I.Waves[0].At = FVector3f(900.f, 0.f, 50.f); I.Waves[0].Start = 2.0; I.Waves[0].Amp = 1;   // touched 1 s ago at 9 m
-	TestTrue(TEXT("wave ring 1.8 m from the touch after 1 s"), WaveAt(I, FVector3f(900.f, 180.f, 50.f), 3.0) > .6f);
+	TestTrue(TEXT("slow: the light is 55 cm from the touch after 1 s"), WaveAt(I, FVector3f(900.f, 55.f, 50.f), 3.0) > .7f);
+	TestTrue(TEXT("and has not reached 1.8 m yet"), WaveAt(I, FVector3f(900.f, 180.f, 50.f), 3.0) < .01f);
+	TestTrue(TEXT("light stays behind the front"), WaveAt(I, FVector3f(900.f, 100.f, 50.f), 5.0) > .1f);
 	TestTrue(TEXT("no wave far ahead of the ring"), WaveAt(I, FVector3f(900.f, 400.f, 50.f), 3.0) < .01f);
-	TestTrue(TEXT("wave gone after 8 s"), WaveAt(I, FVector3f(900.f, 180.f, 50.f), 11.0) == 0.f);
+	TestTrue(TEXT("wave gone after 14 s"), WaveAt(I, FVector3f(900.f, 180.f, 50.f), 16.5) == 0.f);
 	TArray<FLidarPointCloudPoint> Base2, Out3;
-	for (int32 i = 0; i < 1000; i++) Base2.Emplace(FVector3f(900.f + (i % 10), 180.f, 50.f), FColor(40, 40, 40), true, (uint8)0);
+	for (int32 i = 0; i < 1000; i++) Base2.Emplace(FVector3f(900.f + (i % 10), 55.f, 50.f), FColor(40, 40, 40), true, (uint8)0);
 	BuildImmersive(Base2, I, FVector3f(0, 0, 0), 3.0, Out3);
 	double Gold = 0; for (const FLidarPointCloudPoint& Q : Out3) Gold += (double)Q.Color.R - Q.Color.B;
 	TestTrue(TEXT("points on the ring light up gold"), Out3.Num() > 900 && Gold / FMath::Max(1, Out3.Num()) > 5.0);
@@ -335,7 +338,9 @@ bool FPhoneTwinMaterialTest::RunTest(const FString&)
 	// exhibition: the dusty surface (lit) and the dust motes / visitor light (additive, offset in the vertex shader)
 	for (UMaterial* E : { BuildExhSurfaceMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestA")), RF_Transient),
 		BuildExhDustMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestB")), RF_Transient),
-		BuildExhPointsMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestC")), RF_Transient) })
+		BuildExhPointsMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestC")), RF_Transient),
+		BuildExhBitsMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestD")), RF_Transient),
+		BuildExhShadeMaterial(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UMaterial::StaticClass(), TEXT("M_PhoneTwinExhTestE")), RF_Transient) })
 	{
 		FMaterialResource* ER = E ? E->GetMaterialResource(GMaxRHIFeatureLevel) : nullptr;
 		TestNotNull(TEXT("exhibition material resource"), ER);
@@ -347,6 +352,8 @@ bool FPhoneTwinMaterialTest::RunTest(const FString&)
 	TestNotNull(TEXT("exhibition surface material for the actor"), GetExhSurfaceMaterial());
 	TestNotNull(TEXT("exhibition dust material for the actor"), GetExhDustMaterial());
 	TestNotNull(TEXT("exhibition point material for the actor"), GetExhPointsMaterial());
+	TestNotNull(TEXT("exhibition bits material for the actor"), GetExhBitsMaterial());
+	TestNotNull(TEXT("exhibition depth shading for the actor"), GetExhShadeMaterial());
 #endif
 	return true;
 }
@@ -525,6 +532,116 @@ bool FPhoneTwinExhFillTest::RunTest(const FString&)
 }
 
 // exhibition: closed, smooth, outward-facing shapes from collision cells; dust swept off and settling back
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhoneTwinExhFormTest, "PhoneTwin.ExhForm", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPhoneTwinExhFormTest::RunTest(const FString&)
+{
+	using namespace PhoneTwin;
+	// a 40 cm box 10 cm above the floor (centre z 30), every side with outward normals
+	FExhMesh Box; const FVector Ctr(0, 0, 30); const double H = 20;
+	for (int32 Ax = 0; Ax < 3; Ax++) for (int32 Sg = -1; Sg <= 1; Sg += 2)
+	{
+		const FVector N = FVector(Ax == 0, Ax == 1, Ax == 2) * Sg, U = FVector(Ax == 1, Ax == 2, Ax == 0), V = FVector::CrossProduct(N, U);
+		const int32 Steps = 20, B0 = Box.Pos.Num();
+		for (int32 j = 0; j <= Steps; j++) for (int32 i = 0; i <= Steps; i++)
+		{
+			Box.Pos.Add(Ctr + N * H + U * (-H + 2 * H * i / Steps) + V * (-H + 2 * H * j / Steps)); Box.Nrm.Add(N); Box.Col.Add(FColor(128, 128, 128));
+		}
+		for (int32 j = 0; j < Steps; j++) for (int32 i = 0; i < Steps; i++) { const int32 A = B0 + j * (Steps + 1) + i; Box.Tri.Append({ A, A + Steps + 1, A + 1, A + 1, A + Steps + 1, A + Steps + 2 }); }
+	}
+	// the scan saw only the top, red, and .8 cm higher than the shape; one point stands 6 cm above it
+	TArray<FVector> Scan;
+	for (double a = -H; a <= H; a += 1.2) for (double b = -H; b <= H; b += 1.2) Scan.Add(Ctr + FVector(a, b, H + .8));
+	Scan.Add(Ctr + FVector(0, 0, H + 6));
+	FPointHash Hash; Hash.Build(Scan, 5);
+	FColorGrid Own; Own.Reset(2.5); for (const FVector& P : Scan) Own.Add(P, FColor(220, 20, 20));
+
+	// dense: the whole shape, also where the scan saw it, evenly and closed
+	FExhFillParams FP; FP.FloorZ = 0; FP.bDense = true; FP.Jitter = .05; FP.Spacing = .35; FP.MinDist = .5;
+	TArray<FVector> Pos, Nrm; TArray<FColor> Col;
+	FillMeshHoles(Box, Hash, &Own, nullptr, FColor(90, 90, 90), FP, 5, Pos, Col, &Nrm);
+	TestTrue(TEXT("a normal for every point"), Nrm.Num() == Pos.Num() && Col.Num() == Pos.Num());
+	ExhEven(Pos, Nrm, Col, .45);
+	double Closest = 1e9; int32 Red = 0, Top = 0;
+	TMap<FIntVector, TArray<int32>> G; auto Key = [](const FVector& P) { return FIntVector(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z)); };
+	for (int32 i = 0; i < Pos.Num(); i++) G.FindOrAdd(Key(Pos[i])).Add(i);
+	auto Nearest = [&](const FVector& P, int32 Not) { double D = 1e9; for (int32 z = -1; z <= 1; z++) for (int32 y = -1; y <= 1; y++) for (int32 x = -1; x <= 1; x++) if (const TArray<int32>* C = G.Find(Key(P) + FIntVector(x, y, z))) for (int32 j : *C) if (j != Not) D = FMath::Min(D, FVector::Dist(Pos[j], P)); return D; };
+	for (int32 i = 0; i < Pos.Num(); i++)
+	{
+		Closest = FMath::Min(Closest, Nearest(Pos[i], i));
+		if (Nrm[i].Z > .9) { Top++; if (Col[i].R > 150 && Col[i].B < 80) Red++; }
+	}
+	TestTrue(*FString::Printf(TEXT("evenly spaced (closest %.3f cm)"), Closest), Closest >= .449);
+	TestTrue(*FString::Printf(TEXT("the seen top is drawn too, in its colour (%d of %d)"), Red, Top), Top > 3000 && Red > Top * .98);
+	FRandomStream R(3); int32 Open = 0;
+	for (int32 k = 0; k < 2000; k++)
+	{
+		const double a = R.FRandRange(-19, 19), b = R.FRandRange(-19, 19);
+		if (Nearest(Ctr + (k & 1 ? FVector(a, b, H) : FVector(H, a, b)), -1) > .6) Open++;
+	}
+	TestTrue(*FString::Printf(TEXT("no gaps wider than a point (%d of 2000 spots)"), Open), Open < 20);
+
+	// edges: along the box's edges, nowhere on its faces
+	TArray<float> Edge; ExhEdges(Pos, Nrm, 2.0, Edge);
+	int32 Line = 0, LineOn = 0, Flat = 0, FlatOn = 0;
+	for (int32 i = 0; i < Pos.Num(); i++)
+	{
+		const FVector D = (Pos[i] - Ctr).GetAbs(); double M[3] = { D.X, D.Y, D.Z }; Algo::Sort(M);
+		if (D.Z > H - 5 && Pos[i].Z < Ctr.Z) continue;   // the underside is not drawn, so its edges are open
+		if (M[1] > H - .3 && M[0] < H - 4) { Line++; if (Edge[i] > .5f) LineOn++; }
+		else if (M[1] < H - 4) { Flat++; if (Edge[i] > .05f) FlatOn++; }
+	}
+	TestTrue(*FString::Printf(TEXT("edges are found (%d of %d)"), LineOn, Line), Line > 100 && LineOn > Line * .95);
+	TestTrue(*FString::Printf(TEXT("faces have none (%d of %d)"), FlatOn, Flat), Flat > 5000 && FlatOn == 0);
+
+	// shape and scan are laid on each other; what stands off the shape stays where it is
+	TArray<int32> On; TArray<FVector> Pts = Scan; const TArray<FVector> Before = Pos;
+	ExhConform(Pos, Nrm, Pts, On, 1.0);
+	double Lift = 0, Side = 0; int32 Nt = 0;
+	for (int32 i = 0; i < Pos.Num(); i++)
+	{
+		const FVector D = Pos[i] - Before[i];
+		if (Nrm[i].Z > .9 && FMath::Abs(Before[i].X) < 17 && FMath::Abs(Before[i].Y) < 17) { Lift += D.Z; Nt++; }
+		if (FMath::Abs(Nrm[i].Z) < .1 && Before[i].Z < 40) Side = FMath::Max(Side, D.Size());
+	}
+	Lift /= FMath::Max(1, Nt);
+	TestTrue(*FString::Printf(TEXT("the shape follows the scan (%.2f of .8 cm), the unseen sides do not move (%.3f)"), Lift, Side), Lift > .6 && Lift < .9 && Side < .01);
+	TestTrue(TEXT("a point on the surface knows its sample, one that stands off does not"), On[Scan.Num() / 2] >= 0 && On.Last() == -1 && Pts.Last().Equals(Scan.Last()));
+
+	// shade and edge as a class, and back out of the vertex alpha as the material reads it
+	TestTrue(TEXT("a top is lighter than the sides"), ExhShade(FVector::UpVector) > ExhShade(FVector::ForwardVector) + .15 && ExhShade(FVector::UpVector) > ExhShade(FVector::RightVector) + .15);
+	TestTrue(TEXT("the two sides of a corner differ"), FMath::Abs(ExhShade(FVector::ForwardVector) - ExhShade(FVector::RightVector)) > .03);
+	TestTrue(TEXT("classes"), ExhFormClass(0, 0) == 1 && ExhFormClass(1, 0) == 23 && ExhFormClass(.5, 1) == 31 && ExhFormClass(.5, .3) >= 24 && ExhFormClass(.5, .2) <= 23);
+	bool bBack = true; for (int32 c = 0; c < 32; c++) bBack &= FMath::FloorToInt(ExhFormAlpha(c) * 40.f + .5f) - 1 == c;
+	TestTrue(TEXT("the class survives the vertex alpha"), bBack);
+
+	// a chest of drawers: the seams between its drawers are drawn as lines on its front
+	{
+		FExhFitIn In; In.FloorZ = 0; In.RoomCentre = FVector(300, 0, 100); In.CellSize = 4;
+		for (double y = -50; y <= 50; y += 1.5)
+		{
+			for (double z = 1; z <= 48; z += 1.5) In.Points.Add(FVector(20, y, z));
+			for (double x = -20; x <= 20; x += 1.5) In.Points.Add(FVector(x, y, 48));
+		}
+		for (double x = -18; x <= 18; x += 4) for (double y = -48; y <= 48; y += 4) for (double z = 2; z <= 46; z += 4) In.Cells.Add(FVector(x, y, z));
+		FExhMesh M; FString Info;
+		TestTrue(TEXT("dresser fitted"), BuildFittedMesh(EExhShape::Box, TEXT("dresser"), In, nullptr, M, Info));
+		bool bFront = M.Lines.Num() >= 2;
+		for (const FExhLineFeature& L : M.Lines) bFront &= FVector::Dist(L.A, L.B) > 20 && FMath::Abs(L.A.X - 20) < 3 && L.N.X > .9;
+		TestTrue(*FString::Printf(TEXT("seams on the front (%d lines, %s)"), M.Lines.Num(), *Info), bFront);
+	}
+
+	// the dust comes off one object only
+	{
+		FRevealVolume V; TestTrue(TEXT("volume"), V.Init(FBox(FVector(0), FVector(100))));
+		TArray<int32> Mine; for (double x = 42; x < 60; x += 2) Mine.AddUnique(V.VoxelAt(FVector(x, 50, 50)));
+		for (int32 k = 0; k < 30; k++) V.SweepOf(Mine, FVector(50, 50, 50), 60, .05, 5, k * .05);
+		bool bAll = true; for (int32 I : Mine) bAll &= V.NowAt(I) > .95f;
+		TestTrue(TEXT("the object is uncovered"), bAll);
+		TestEqual(TEXT("next to it the dust stays"), V.NowAt(V.VoxelAt(FVector(50, 70, 50))), 0.f);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhoneTwinExhibitionTest, "PhoneTwin.Exhibition", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FPhoneTwinExhibitionTest::RunTest(const FString&)
 {

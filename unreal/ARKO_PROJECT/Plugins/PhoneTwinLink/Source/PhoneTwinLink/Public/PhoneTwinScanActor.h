@@ -183,7 +183,7 @@ public:
 
 	/** Wave look: speed of the touch wave (cm/s, web 1.8 m/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Light", meta = (ClampMin = "10"))
-	float WaveSpeed = 180.f;
+	float WaveSpeed = 55.f;
 
 	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetLook(EPhoneTwinLook NewLook);
 	/** Start a touch wave at a point (actor space, cm). Amp 1 = first touch, .55 = still touching. */
@@ -506,13 +506,92 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "2"))
 	int32 ExhFillMode = 1;
 
-	/** Exhibition points are drawn this much of Point Size. */
+	/** Size of all exhibition points at once (the keys [ ] change it too, through Point Size). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.1", ClampMax = "3"))
-	float ExhPointScale = .45f;
+	float ExhPointScale = 1.f;
+
+	/** Radius of a point in cm, under dust and bare. On the objects points are .6 to .9 cm apart (dense, so they close into surfaces), on walls and floor 1.5. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.1", ClampMax = "5"))
+	float ExhDustPointCm = .55f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.1", ClampMax = "5"))
+	float ExhBarePointCm = .62f;
+
+	/** Points are drawn as clusters of square grains of this size (cm): smaller = finer, like dust; larger = like tiles. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.05", ClampMax = "3"))
+	float ExhGrainCm = .2f;
+
+	/** How much shapes are drawn: shade per face (0..1) and the brightness of the edges (0 = none). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "1"))
+	float ExhFormShade = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "4"))
+	float ExhFormEdges = 1.f;
+
+	/** At full interaction the object in the hand stays lit and the room around it steps back into the dark (0 = all alike). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "1"))
+	float ExhFocusLight = 1.f;
+
+	/** Depth shading: edges and folds get darker, so the shapes read (0 = off). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhDepthShade = 90.f;
+
+	/** Full interaction: the hand stays at an object this long and the colours glow, the dust comes off this far around the
+	 *  hand, squares in the object's colours come loose and drift, and only the object is in focus. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.5"))
+	float ExhFullSeconds = 4.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "10", ClampMax = "300"))
+	float ExhFullRadius = 120.f;
+
+	/** At full interaction: extra glow, saturation, contrast, and how far lights turn warm and shadows teal (0 = the scan's own colours). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhFullGlow = .8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "3"))
+	float ExhFullSaturation = .6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "2"))
+	float ExhFullContrast = .12f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "1"))
+	float ExhFullTone = .75f;
+
+	/** The loose squares: how many over the whole room, how far they drift (cm), their size and brightness. */
+	UPROPERTY(EditAnywhere, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "200000"))
+	int32 ExhBits = 120000;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhBitsDrift = 75.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhBitsSize = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhBitsGain = 1.8f;
+
+	/** Dreaminess at full interaction (0..1): most points go dark and a few shine, points drift off the surfaces, the dusty room sinks away. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "1"))
+	float ExhDream = 1.f;
+
+	/** The shining points: share of all points, brightness; and how far (cm) points drift off the surfaces. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "0.3"))
+	float ExhShineShare = .01f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhShineGain = 7.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "80"))
+	float ExhScatterCm = 6.f;
+
+	/** Focus blur at full interaction as a camera f-stop: smaller = softer in front and behind (0 = everything sharp, always). Real
+	 *  lenses end near 1; .4 melts what is half a metre off the object. Less of it while a touch begins and on the whole room. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "22"))
+	float ExhFocusStop = .6f;
 
 	/** Brightness of the dust on the points far from the visitor's light, and how much the light brightens it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
-	float ExhPointDust = .16f;
+	float ExhPointDust = .24f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
 	float ExhPointDustLit = .3f;
@@ -530,7 +609,24 @@ public:
 
 	/** Dusty points stir by this many cm (the bare ones keep still). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0", ClampMax = "5"))
-	float ExhDustStir = .3f;
+	float ExhDustStir = .12f;
+
+	/** Touching an object's collision: light spreads slowly from that spot. How far (cm), in how many seconds, how long it stays
+	 *  behind its front, and its brightness (0 = off). It lifts the dust it passes; staying in touch sends a softer one every TouchRepeatSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "1"))
+	float ExhTouchDistance = 12.f;   // cm from the hand (its tracker) to the shape that counts as touching it: light and the full picture start here
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "20"))
+	float ExhTouchReach = 260.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.5"))
+	float ExhTouchSeconds = 12.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0.1"))
+	float ExhTouchLinger = 5.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Phone Twin|Exhibition", meta = (ClampMin = "0"))
+	float ExhTouchGain = 1.f;
 
 	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhPoints(bool bOn);
 	UFUNCTION(BlueprintCallable, Category = "Phone Twin") void SetExhFill(int32 Mode);
@@ -603,6 +699,9 @@ protected:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhFloor;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhDust;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhHalo;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ExhBitsMesh;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhBitsMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhShadeMID;   // post process
 	UPROPERTY() TObjectPtr<UPointLightComponent> ExhLight;
 	UPROPERTY() TObjectPtr<UPointLightComponent> ExhFill;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ExhSurfaceMID;
@@ -637,6 +736,7 @@ private:
 		float Volume = 1;
 		FString Idea;
 		bool bTouching = false; double LastStrike = -1e9, LastLoud = -1e9; float Gain = 0;
+		bool bLit = false; double LitAt = -1e9;   // light of a touch: the hand feels the object, and when light last left it
 	};
 	FObjSound MakeObjSound(const FString& Label, const FString& Name, const FVector& Where, USoundBase* NearAsset, const FString& TouchRef = FString());
 	USoundBase* LoadUserSound(const FString& Ref, bool bLoop);
@@ -752,6 +852,7 @@ private:
 	// ---- exhibition (PhoneTwinExhibitionActor.cpp)
 	struct FExhObj
 	{
+		bool bHeld = false;   // touched since the hand came near
 		int32 Obj = -1;                 // index in Objects
 		TArray<FVector> Pos; TArray<FVector2D> UV;
 		PhoneTwin::FRevealField Dust;
@@ -771,6 +872,8 @@ private:
 	void ExhUploadReveal(bool bAll);
 	void ExhUpdatePointParams();
 	float ExhShare(const FExhObj& X) const;
+	/** Touched: the hand was at it (not only swept from next door by a wide sweep) and dust came off, or it was in contact. */
+	static bool ExhTouched(const FExhObj& X, float Share) { return X.ContactSec > .2 || (Share > .02f && X.NearSec > .5); }
 	FString ExhObjName(const FExhObj& X) const;
 	enum class EExhPhase : uint8 { Waiting, Visiting, Review };
 	EExhPhase ExhPhase = EExhPhase::Waiting;
@@ -779,6 +882,16 @@ private:
 	int32 ExhFocus = -1;
 	FVector ExhLightPos = FVector::ZeroVector; bool bExhLightInit = false;
 	float ExhFade = 0, ExhReview = 0, ExhSweep = 0, ExhZoom = 0;
+	FVector ExhFocusMid = FVector::ZeroVector, ExhFocusHalf = FVector::ZeroVector;   // box of the object in the hand (the last one while it fades)
+	float ExhFull = 0;   // full interaction, 0..1 in time (ExhFullEase = eased)
+	double ExhSweepDt = 0;
+	FVector ExhFocusPt = FVector::ZeroVector;
+	float ExhFullEase() const { return FMath::SmoothStep(0.f, 1.f, ExhFull); }
+	float ExhFullShown() const { return FMath::Max(ExhFullEase(), .6f * ExhReview); }   // what was uncovered keeps some of it afterwards
+	TSet<FString> ExhWebTried;   // -PhoneTwinWebBake: scans already asked for
+	double ExhTouchFront() const;   // cm the light of the last touches has come by now (0 = none on its way)
+	void ExhTouchLight(UMaterialInstanceDynamic* M, bool bWorld) const;   // the waves of touches as PT_W0..3, PT_WA, PT_WP
+	float ExhPointK() const { return ExhPointScale * PointSize / .7f; }
 	TArray<FVector> ExhPath;
 	FVector ExhCamPos = FVector::ZeroVector, ExhCamAim = FVector::ZeroVector; bool bExhCamInit = false; float ExhFov = 55.f;
 	PhoneTwin::FExhOverlayFrame ExhFrame;

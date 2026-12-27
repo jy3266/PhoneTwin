@@ -91,10 +91,10 @@ namespace PhoneTwin
 		for (const FTouchWave& W : P.Waves)
 		{
 			const float Age = (float)(Time - W.Start);
-			if (Age < 0 || Age > 8.f || W.Amp <= 0) continue;
+			if (Age < 0 || Age > 14.f || W.Amp <= 0) continue;
 			const float Dw = FVector3f::Dist(L, W.At) / 100.f, Wr = Age * P.WaveSpeed / 100.f;   // metres, like the shader
-			const float Ring = FMath::Exp(-FMath::Square((Dw - Wr) * 4.5f)) + .35f * FMath::Exp(-FMath::Square((Dw - Wr * .6f) * 7.f));   // a thin main wave and a softer echo
-			Wave = FMath::Max(Wave, Ring * FMath::Exp(-Age * .45f) * W.Amp);
+			const float Ring = FMath::Max(FMath::Exp(-FMath::Square((Dw - Wr) * 3.2f)), Dw < Wr ? .55f * FMath::Exp(-(Wr - Dw) * 1.1f) : 0.f);   // a slow soft front, the light lingering behind it
+			Wave = FMath::Max(Wave, Ring * FMath::Exp(-Age * .24f) * (1.f - Smooth(11.f, 14.f, Age)) * W.Amp);
 		}
 		return Wave;
 	}

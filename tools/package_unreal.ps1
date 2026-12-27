@@ -29,7 +29,7 @@ if (-not $SkipMaterial) {
 	}
 	if (-not $p.HasExited) { Start-Sleep -Seconds 2; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	if (-not $saved) { throw 'PhoneTwin.SaveMaterial did not report "saved" for all materials (see Saved\Logs\ARKO_PROJECT.log)' }
-	Write-Host 'materials saved: /Game/PhoneTwinRuntime/M_PhoneTwinImmersive, M_PhoneTwinExhSurface, M_PhoneTwinExhDust, M_PhoneTwinExhPoints'
+	Write-Host 'materials saved: /Game/PhoneTwinRuntime/M_PhoneTwinImmersive, M_PhoneTwinExhSurface, M_PhoneTwinExhDust, M_PhoneTwinExhPoints, M_PhoneTwinExhBits, M_PhoneTwinExhShade'
 }
 
 $unused = [Math]::Max(0, [Environment]::ProcessorCount - $ShaderWorkers)

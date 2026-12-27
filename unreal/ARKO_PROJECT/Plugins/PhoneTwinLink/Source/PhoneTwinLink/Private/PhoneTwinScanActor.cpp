@@ -272,6 +272,7 @@ void APhoneTwinScanActor::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("PhoneTwinExhPreview"))) bExhPreview = true;   // tests: every shape uncovered
 		FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinExhFill="), ExhFillMode);              // tests: 0 no made points, 2 made points lit white
 		ExhFillMode = FMath::Clamp(ExhFillMode, 0, 2);
+		if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinExhPointScale="), ExhPointScale)) ExhPointScale = FMath::Clamp(ExhPointScale, .1f, 3.f);   // compare point sizes
 		{ int32 Pts = 1; if (FParse::Value(FCommandLine::Get(), TEXT("-PhoneTwinExhPoints="), Pts)) bExhPointCloud = Pts != 0; }   // 0 = the solid shapes
 		if (FParse::Param(FCommandLine::Get(), TEXT("NoPhoneTwinRelay"))) bUseRelay = false;
 		FString Src;   // -PhoneTwinSource=phone|uwb
@@ -409,7 +410,7 @@ void APhoneTwinScanActor::EndPlay(const EEndPlayReason::Type Reason)
 	for (int32 i = 0; *LightWorking && i < 3000; i++) FPlatformProcess::Sleep(.001f);
 	TArray<ULidarPointCloud*> Bufs; for (ULidarPointCloud* B : LightBuffers) if (B) Bufs.Add(B);
 	LightBuffers.Reset(); LightBase.Reset();
-	AsyncTask(ENamedThreads::GameThread, [Bufs]() { for (ULidarPointCloud* B : Bufs) B->RemoveFromRoot(); });
+	AsyncTask(ENamedThreads::GameThread, [Bufs]() { if (!UObjectInitialized() || IsEngineExitRequested()) return; for (ULidarPointCloud* B : Bufs) B->RemoveFromRoot(); });   // quitting: the objects are already gone
 	Super::EndPlay(Reason);
 }
 
@@ -1097,13 +1098,22 @@ void APhoneTwinScanActor::UpdateSounds()
 		const bool bAt = bSoundsFromHand ? FloorD[i] <= ContactDistance : FloorD[i] <= TouchDistance;
 		const bool bTouch = bTracking && !Objects[i].bMuted && (bHand || bAt);
 		const bool bRelease = !bTracking || (!bHand && FloorD[i] > (bSoundsFromHand ? ContactDistance + 5.0 : TouchDistance + 15.0));
-		const bool bWasTouching = Sounds[i].bTouching; const double Struck = Sounds[i].LastStrike;
 		DriveSound(Sounds[i], Gain[i], bTouch, bRelease, i);
-		if (Sounds[i].LastStrike != Struck)   // the touch chime rang: a wave of light starts there too (web 물결)
+		// the light of a touch starts the moment the hand feels the object (where its vibration sets in), at the spot nearest the hand;
+		// while the hand stays, a softer one follows from wherever it is now. Same rule in web/exhibition.js.
+		FObjSound& Lit = Sounds[i];
+		const double D = bSoundsFromHand ? Objects[i].HandD : FloorD[i];
+		const double On = bSoundsFromHand ? FMath::Max3((double)ContactDistance, (double)ObjectReactRange, bExhibitionMode ? (double)ExhTouchDistance : 0.0) : (double)TouchDistance;
+		if (bTracking && (bHand || D <= On))
 		{
-			StartTouchWave(bHand ? Objects[i].HandNear : Objects[i].FloorNear, bWasTouching ? .55f : 1.f);   // first touch strong, staying in touch softer
-			LastWaveName = Objects[i].Name;
+			if (!Lit.bLit || Now - Lit.LitAt >= FMath::Max(1.f, TouchRepeatSeconds))
+			{
+				StartTouchWave(bHand || bSoundsFromHand ? Objects[i].HandNear : Objects[i].FloorNear, Lit.bLit ? .55f : 1.f);
+				LastWaveName = Objects[i].Name; Lit.LitAt = Now;
+			}
+			Lit.bLit = true;
 		}
+		else if (!bTracking || D > On + (bSoundsFromHand ? 5.0 : 15.0)) Lit.bLit = false;
 		const float Shown = Now - Sounds[i].LastStrike < 2.0 ? 1.f : Gain[i];
 		if (Shown > Loudest && !Sounds[i].Idea.IsEmpty()) { Loudest = Shown; SoundNow = FString::Printf(TEXT("%s%s — %s"), Now - Sounds[i].LastStrike < 2.0 ? TEXT("닿음 ") : TEXT(""), *Objects[i].Name, *Sounds[i].Idea); }
 	}
@@ -1300,7 +1310,7 @@ void APhoneTwinScanActor::TickShaderLook()
 	{
 		const PhoneTwin::FTouchWave& W = Waves[k];
 		const double Age = Now - W.Start;
-		const bool bOn = W.Amp > 0 && Age >= 0 && Age <= 8.0;
+		const bool bOn = W.Amp > 0 && Age >= 0 && Age <= 14.0;
 		LookMID->SetVectorParameterValue(WName[k], FLinearColor(W.At.X, W.At.Y, W.At.Z, bOn ? (float)Age : -1.f));
 		Amps.Component(k) = bOn ? W.Amp : 0.f;
 	}
@@ -1340,9 +1350,10 @@ void APhoneTwinScanActor::SetPointSize(float NewSize)
 {
 	PointSize = FMath::Clamp(NewSize, .05f, 20.f);
 	const bool bSmall = bLightUp && Look != EPhoneTwinLook::Classic;   // the web draws fine grains with dark gaps between them
-	const float Size = PointSize * (UsingExhPoints() ? ExhPointScale : bSmall ? ImmersivePointScale : 1.f);
+	const float Size = PointSize * (UsingExhPoints() ? ExhPointK() / PointSize * 2.f * FMath::Max(ExhDustPointCm, ExhBarePointCm) : bSmall ? ImmersivePointScale : 1.f);
 	if (Cloud && Cloud->PointSize != Size) { Cloud->PointSize = Size; Cloud->MarkRenderStateDirty(); }
-	if (ExhFillCloud && ExhFillCloud->PointSize != Size) { ExhFillCloud->PointSize = Size; ExhFillCloud->MarkRenderStateDirty(); }
+	const float FillSize = Size * 2.f;   // its points lie closer, so the renderer's own sprites are smaller
+	if (ExhFillCloud && ExhFillCloud->PointSize != FillSize) { ExhFillCloud->PointSize = FillSize; ExhFillCloud->MarkRenderStateDirty(); }
 }
 
 void APhoneTwinScanActor::UpdateOverview(float DeltaSeconds)
