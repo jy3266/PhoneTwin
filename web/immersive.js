@@ -1,4 +1,5 @@
-// Phone Twin "몰입 보기": the scanned room appears as points around the audience and dissolves into drifting dust
+// Phone Twin "몰입 보기". 보는 방식 "전시" (the default since 2026-12-27) is Unreal's exhibition mode: web/exhibition.js.
+// The earlier looks (기억 / 물결 / 별빛), drawn here: the scanned room appears as points around the audience and dissolves into drifting dust
 // away from them. The audience comes from the relay (PTU1 from Unreal > PTP1 phone > PTE1 ESP32, PROTOCOL.md §3).
 // While the system is connected only the real person moves it (it waits in place before the walking test);
 // without a system a slow demo walk plays, and W A S D / arrow keys / a click or tap on the floor walk by hand.
@@ -13,6 +14,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createTrails } from './trails_client.js';
+import { createExhibition } from './exhibition.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -96,10 +98,10 @@ const pointMat = new THREE.ShaderMaterial({
       if (uMode > 0.5 && uMode < 1.5) {               // 물결: touching a collision sends a wave of light out through the room
         for (int i = 0; i < 4; i++) {
           float age = uWave[i].w;
-          if (age > 8.0) continue;
-          float dw = length(p - uWave[i].xyz), wr = age * 1.8;
-          float ring = exp(-pow((dw - wr) * 4.5, 2.0)) + 0.35 * exp(-pow((dw - wr * 0.6) * 7.0, 2.0));   // a thin main wave and a softer echo
-          wave = max(wave, ring * exp(-age * 0.45) * uWaveAmp[i]);
+          if (age > 14.0) continue;
+          float dw = length(p - uWave[i].xyz), wr = age * 0.55;   // slow: 55 cm a second, light stays behind the front (as WaveAt in Unreal)
+          float ring = max(exp(-pow((dw - wr) * 3.2, 2.0)), dw < wr ? 0.55 * exp(-(wr - dw) * 1.1) : 0.0);
+          wave = max(wave, ring * exp(-age * 0.24) * (1.0 - smoothstep(11.0, 14.0, age)) * uWaveAmp[i]);
         }
         lit = max(lit, wave * 0.8);
       }
@@ -333,6 +335,72 @@ function checkTouches(p, now) {
   }
 }
 
+// ---------------------------------------------------------------- 전시 (Unreal's exhibition mode)
+let exScan = null, exLoaded = null;
+const ex = createExhibition({ renderer, scene, stage, isTouch, toast, gated: () => document.body.classList.contains('gated'),
+  hint: () => (systemOn(performance.now()) ? 'P 전시 켬/끔  ·  R 지난 체험  ·  U 정보  ·  Q E 회전  ·  Z X 거리  ·  F 전체 화면' : '사물을 누르면 손이 다가갑니다  ·  W A S D 걷기  ·  Q E 높이  ·  Z X 거리  ·  R 지난 체험  ·  U 정보  ·  F 전체 화면') });
+async function loadExhibition() {
+  if (!exScan || exLoaded === exScan) return;
+  const s = exLoaded = exScan, p = cloud.geometry.getAttribute('position'), c = cloud.geometry.getAttribute('aColor');
+  document.body.classList.add('exh-loading');
+  await ex.load(s.id, { xyz: p.array, get rgb() { return Uint8Array.from(c.array, (v) => 255 * Math.min(1, Math.max(0, v)) ** (1 / 2.2)); }, floorY }, s.meta, s.col).catch((err) => { console.error(err); info.error = `전시 모습을 불러오지 못했습니다: ${err.message}`; });
+  if (s === exScan) document.body.classList.remove('exh-loading');
+}
+function setExhibition(on) {
+  ex.setOn(on); document.body.classList.toggle('exh', on); if (cloud) cloud.visible = !on;
+  if (on) loadExhibition(); else document.body.classList.remove('exh-loading');
+  $('cam').querySelector(`[data-v="${on ? 'auto' : 'follow'}"]`).click();
+  if (!on) { camera.fov = 62; camera.near = 0.03; camera.up.set(0, 1, 0); resize(); }
+}
+const MOVE = /^(w|a|s|d|q|e|arrow.*)$/;
+let exInput = 0;
+/** Who the visitor is this frame: the real person, else the page's user (keys, a tap on an object), else the demo visitor. */
+function exhibitionPerson(dt, now, real, sys) {
+  const hand = ex.st.hand, over = trails.phase === 'review';
+  if (over && !(trails.state.guest && real)) return { p: hand, tracking: false, started: false };
+  if (real) { info.from = real.from; return { p: ex.toL(aud.pos), tracking: true, started: true, heading: ex.dirL(real.d) }; }
+  if (sys) { info.from = heldSource(now).from; return { p: hand, tracking: false, started: !(live.unrealAt && !live.unrealValid && now - live.unrealAt < 3000) }; }
+  if ([...keys].some((k) => MOVE.test(k))) {
+    if (ex.own) walker.pos.set(...ex.toS(ex.own.p)); else if (ex.st.light) walker.pos.set(...ex.toS(ex.st.light));
+    const s = stepWalker(dt, now), p = ex.toL(s.p); ex.own = { p, goal: p, out: null, at: 0 }; exInput = now; info.from = s.from;
+    return { p, tracking: true, started: true };
+  }
+  if (ex.own && now - exInput > (trails.phase === 'explore' ? (ex.own.idle ? 12000 : 1e9) : 60000)) { ex.own = null; ex.demoReset(); }
+  info.from = ex.own ? '직접 (누르기·키보드)' : '시연 (신호 없음)';
+  const r = ex.own ? ex.ownStep(dt) : ex.demoStep(dt);
+  walker.pos.set(...ex.toS(r.p)); return { ...r, started: true };
+}
+/** The numbers in the corner (Unreal shows what TouchDesigner sends there). */
+function exhibitionData(now) {
+  const at = Math.max(live.unrealAt, live.phoneAt, live.espAt), L = ex.st.hand, r = L.map((v, i) => (i === 1 ? -v : v) / 100), sg = (v) => `${v < 0 ? '-' : '+'}${Math.abs(v).toFixed(3)}`;
+  const out = [`RELAY → WEB   ${relayConfig().room}   ${at && now - at < 1500 ? '●  live' : ws && ws.readyState === 1 ? '○  no signal' : `○  ${wsState}`}`];
+  if (ex.st.tracking) {
+    out.push(`audience   x ${sg(r[0])}   y ${sg(r[1])}   z ${sg(r[2])}  m`, `speed ${(ex.st.speed || 0).toFixed(2)} m/s   heading ${ex.st.heading ? Math.round(-Math.atan2(ex.st.heading[1], ex.st.heading[0]) * 180 / Math.PI) : 0}°`);
+    const n = ex.objs.reduce((a, b) => (!a || b.handD < a.handD ? b : a), null); if (n) out.push(`nearest   #${n.id} ${n.name}   ${n.handD.toFixed(0)} cm`);
+  }
+  out.push(`input   ${info.from}`, `${info.scan}   ${ex.st.budget.toLocaleString('en-US')} / ${ex.st.count.toLocaleString('en-US')} points   ${fps} fps`); return out;
+}
+{ // the pointer on the picture: an object = the hand goes there (dragging on it wipes the dust), the floor = walk there, elsewhere = turn
+  const el = renderer.domElement, rc = new THREE.Raycaster(); let drag = null;
+  const auto = () => ex.st.on && opts.camMode === 'auto' && ex.st.ready;
+  const aim = (e, holding) => { const r = el.getBoundingClientRect(); rc.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera); const { origin: a, direction: b } = rc.ray; return ex.point([a.x, a.y, a.z], [b.x, b.y, b.z], holding); };
+  el.addEventListener('pointerdown', (e) => {
+    if (!auto()) return; if (drag) { drag = { more: true }; return; }
+    drag = { x: e.clientX, y: e.clientY, moved: false }; if (systemOn(performance.now()) || trails.phase === 'review') return;
+    if (aim(e, true)) { drag.on = true; exInput = performance.now(); }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!drag || drag.more || !auto()) return; const dx = e.clientX - drag.x; if (Math.hypot(dx, e.clientY - drag.y) > 6) drag.moved = true;
+    if (drag.on) { if (drag.moved && aim(e, true)) exInput = performance.now(); } else if (drag.moved) { ex.st.yaw += dx * 0.25; drag.x = e.clientX; drag.y = e.clientY; }
+  });
+  const up = (e) => {
+    const g = drag; if (touch.pts.size <= 1) drag = null; if (!g || g.more || g.on || g.moved || !auto() || e.type !== 'pointerup') return;
+    if (systemOn(performance.now())) { toast('시스템 연결 중: 실제 사람의 움직임을 따릅니다', 1800); return; }
+    if (trails.phase !== 'review' && aim(e, false)) exInput = performance.now();
+  };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}
+
 const sel = $('scan');
 let scans = [];
 async function openScan(id) {
@@ -345,6 +413,7 @@ async function openScan(id) {
       fetch(`web_scans/${e.id}.collision.json?t=${Date.now()}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
     showCloud(ply, m); setShapes(col); info.error = '';
+    exScan = { id: e.id, meta: m, col }; if (ex.st.on) loadExhibition();
     trails.refresh();
     try { localStorage.setItem('ptImmersiveScan', id); } catch (err) { /* storage blocked */ }
     history.replaceState(null, '', `${location.search}#${encodeURIComponent(id)}`);
@@ -569,7 +638,7 @@ cv.addEventListener('pointerdown', (e) => {
   clearTimeout(touch.holdTimer);
   if (touch.pts.size === 1) {
     touch.holdTimer = setTimeout(() => {   // press and hold = walk where you look (only without a live system)
-      if (touch.pts.size !== 1 || touch.moved) return;
+      if (touch.pts.size !== 1 || touch.moved || opts.camMode === 'auto') return;
       if (systemOn(performance.now())) { toast('시스템 연결 중: 실제 사람의 움직임을 따릅니다'); return; }
       touch.walking = true;
     }, 380);
@@ -580,12 +649,13 @@ cv.addEventListener('pointermove', (e) => {
   const dx = e.clientX - t.x, dy = e.clientY - t.y; t.x = e.clientX; t.y = e.clientY;
   if (Math.hypot(t.x - t.x0, t.y - t.y0) > 10) touch.moved = true;
   if (opts.camMode === 'orbit') return;
+  if (opts.camMode === 'auto' && touch.pts.size === 1) return;   // 전시: see its own pointer handling
   if (touch.pts.size === 1 && touch.moved && !touch.walking) {
     look.yawOff -= dx * 0.006;
     if (!gyro.on) look.pitchOff = THREE.MathUtils.clamp(look.pitchOff + dy * 0.004, -1.2, 1.2);
   } else if (touch.pts.size === 2) {
     const d = pinchDist();
-    if (touch.pinch > 0 && d > 0) look.zoom = THREE.MathUtils.clamp(look.zoom * touch.pinch / d, 0.35, 3);
+    if (touch.pinch > 0 && d > 0) { if (opts.camMode === 'auto') ex.st.dist = THREE.MathUtils.clamp(ex.st.dist * touch.pinch / d, 0.3, 6); else look.zoom = THREE.MathUtils.clamp(look.zoom * touch.pinch / d, 0.35, 3); }
     touch.pinch = d;
   }
 });
@@ -605,7 +675,9 @@ cv.addEventListener('pointerup', touchEnd);
 cv.addEventListener('pointercancel', touchEnd);
 cv.addEventListener('wheel', (e) => {
   if (opts.camMode === 'orbit') return;
-  look.zoom = THREE.MathUtils.clamp(look.zoom * Math.exp(e.deltaY * 0.001), 0.35, 3); e.preventDefault();
+  if (opts.camMode === 'auto') ex.st.dist = THREE.MathUtils.clamp(ex.st.dist * Math.exp(e.deltaY * 0.001), 0.3, 6);
+  else look.zoom = THREE.MathUtils.clamp(look.zoom * Math.exp(e.deltaY * 0.001), 0.35, 3);
+  e.preventDefault();
 }, { passive: false });
 
 // click / tap on the floor = walk there (not while the real person is driving)
@@ -614,6 +686,7 @@ let down = null;
 cv.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
 cv.addEventListener('pointerup', (e) => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+  if (opts.camMode === 'auto') return;
   if (e.pointerType === 'touch' && touch.moved) return;
   if (systemOn(performance.now())) return;
   const r = renderer.domElement.getBoundingClientRect();
@@ -627,7 +700,10 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'f') { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); return; }
   if (k === 'h') { document.body.classList.toggle('hide-ui'); return; }
-  if (/^(w|a|s|d|q|e|arrow.*)$/.test(k) && systemOn(performance.now())) toast('시스템 연결 중: 키보드 대신 실제 사람의 움직임을 따릅니다', 1800);
+  if (k === 'p') { $('look').querySelector(`[data-v="${ex.st.on ? 1 : 3}"]`).click(); return; }
+  if (ex.st.on && k === 'u') { $('exInfo').click(); return; }
+  if (ex.st.on && k === 'r') { if (ex.st.phase === 'visiting') ex.endVisit(); else if (ex.st.path.length) ex.st.phase = ex.st.phase === 'review' ? 'waiting' : 'review'; return; }
+  if (MOVE.test(k) && !(ex.st.on && /^[qe]$/.test(k)) && systemOn(performance.now())) toast('시스템 연결 중: 키보드 대신 실제 사람의 움직임을 따릅니다', 1800);
   keys.add(k);
   if (k.startsWith('arrow')) e.preventDefault();
 });
@@ -635,17 +711,17 @@ addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
 // ---------------------------------------------------------------- UI
-const opts = { camMode: 'follow', memory: 8, bloom: true, showMe: true };
+const opts = { camMode: 'follow', ex: true, memory: 8, bloom: true, showMe: true };
 function seg(id, fn) {
   const el = $(id);
   el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     el.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); fn(b.dataset.v);
   }));
 }
-seg('look', (v) => { uniforms.uMode.value = +v; });
+seg('look', (v) => { if (+v < 3) uniforms.uMode.value = +v; if ((+v === 3) !== ex.st.on) setExhibition(+v === 3); });
 seg('tone', (v) => { applyTone(v === 'mono'); try { localStorage.setItem('ptImmersiveTone', v); } catch (err) { /* storage blocked */ } });
 seg('cam', (v) => {
-  opts.camMode = v; controls.enabled = v === 'orbit';
+  opts.camMode = v; controls.enabled = v === 'orbit'; ex.st.camAuto = v === 'auto';
   if (v === 'orbit') {   // start from a view of the whole room
     const c = bounds.getCenter(new THREE.Vector3()), r = Math.max(2, bounds.getSize(new THREE.Vector3()).length());
     controls.target.copy(c); camera.position.set(c.x + r * 0.6, c.y + r * 0.55, c.z + r * 0.7);
@@ -662,10 +738,14 @@ slider('memory', (v) => { opts.memory = v; }, (v) => (v ? `${v}초` : '없음'))
 slider('size', (v) => { uniforms.uSize.value = v * 0.01; }, (v) => `${v.toFixed(1)} cm`);
 $('bloom').addEventListener('change', (e) => { opts.bloom = e.target.checked; });
 $('showMe').addEventListener('change', (e) => { opts.showMe = e.target.checked; });
+$('exSound').addEventListener('change', (e) => { ex.st.sound = e.target.checked; ex.wake(); ex.mute(); });
+$('exInfo').checked = ex.st.info; $('exInfo').addEventListener('change', (e) => { ex.st.info = e.target.checked; });
+$('exPreview').addEventListener('change', (e) => { ex.st.preview = e.target.checked; });
 $('panelBtn').addEventListener('click', () => $('panel').classList.toggle('hidden'));
-if (innerWidth < 560) $('panel').classList.add('hidden');
+$('panel').classList.add('hidden');   // the picture first; the ⚙ button opens the settings
 { // ?look=0|1|2 &cam=follow|first|orbit &ui=0 : open straight into a look (exhibition screens)
   const q = new URLSearchParams(location.search);
+  $('look').querySelector('[data-v="3"]').click();   // 전시 unless the address asks for another look
   if (q.has('look')) $('look').querySelector(`[data-v="${q.get('look')}"]`)?.click();
   if (q.has('cam')) $('cam').querySelector(`[data-v="${q.get('cam')}"]`)?.click();
   if (q.get('ui') === '0') document.body.classList.add('hide-ui');
@@ -685,28 +765,35 @@ function frame() {
   // real person first; with the system connected but no live pose, wait in place instead of the demo / keyboard
   const real = liveSource(now);
   if (real) { lastReal.p = real.p.clone(); lastReal.d.copy(real.d); }
-  const src = real || (systemOn(now) ? heldSource(now) : stepWalker(dt, now));
+  const sys = systemOn(now); let src, person = null;
+  if (ex.st.on && ex.st.ready) {
+    person = exhibitionPerson(dt, now, real, sys); const s = ex.toS(person.p); src = real || { p: new THREE.Vector3(...s), d: smDir, from: info.from };
+    if (sys) for (const [k, v] of [['q', -70], ['e', 70]]) if (keys.has(k)) ex.st.yaw += v * dt;
+    if (keys.has('z')) ex.st.dist = Math.max(0.3, ex.st.dist / 1.8 ** dt); if (keys.has('x')) ex.st.dist = Math.min(6, ex.st.dist * 1.8 ** dt);
+  } else src = real || (sys ? heldSource(now) : stepWalker(dt, now));
   info.from = src.from; info.real = !!real; info.held = !!src.held;
-  if (!aud.pos || aud.pos.distanceTo(src.p) > 2) aud.pos = src.p.clone();
+  if (!aud.pos || aud.pos.distanceTo(src.p) > 2 || (person && !real)) aud.pos = src.p.clone();
   else aud.pos.lerp(src.p, 1 - Math.pow(real ? 0.0004 : 0.002, dt));   // smooth 15-30 Hz into 60 fps; real moves follow tightly
   if (src.d && src.d.lengthSq() > 1e-6) smDir.lerp(src.d, 1 - Math.pow(0.05, dt)).setY(0).normalize();
   const p = aud.pos;
   uniforms.uAud.value.copy(p);
-  updateMemory(dt, p, uniforms.uRadius.value, opts.memory);
+  if (!ex.st.on) updateMemory(dt, p, uniforms.uRadius.value, opts.memory);
 
   // 물결: a new ring every 0.7 m walked, or every 3 s standing still
   for (const w of uniforms.uWave.value) if (w.w < 99) w.w += dt;
-  if ((touchAcc += dt) > 1 / 15) { touchAcc = 0; checkTouches(p, now); }
+  if (!ex.st.on && (touchAcc += dt) > 1 / 15) { touchAcc = 0; checkTouches(p, now); }
 
   trails.tick(p, now); trails.frame(dt, uniforms.uScale.value, renderer.domElement.width, renderer.domElement.height);
 
   me.position.copy(p); pool.position.set(p.x, floorY + 0.01, p.z);
   pool.scale.setScalar(uniforms.uRadius.value * 1.4);
   me.visible = opts.showMe && opts.camMode !== 'first'; pool.visible = opts.showMe; dust.visible = opts.showMe;
-  if (opts.showMe) animateButterfly(dt, uniforms.uTime.value, p, smDir);
+  if (ex.st.on) me.visible = pool.visible = dust.visible = false;   // 전시: the visitor is a light, as in Unreal
+  if (opts.showMe && !ex.st.on) animateButterfly(dt, uniforms.uTime.value, p, smDir);
 
   const baseYaw = Math.atan2(smDir.x, smDir.z);
-  if (opts.camMode === 'first') {
+  if (opts.camMode === 'auto') { /* moved in ex.update */ }
+  else if (opts.camMode === 'first') {
     const eye = p.clone(); if (info.real) eye.y = Math.max(p.y, floorY + 1.2);   // a tag or phone held low still sees from eye height; Q/E walking keeps its height
     const a = lookAngles(baseYaw, -0.124);   // a little below the horizon, like the old 2 m ahead / 25 cm down
     camPos.copy(eye); camLook.copy(eye).addScaledVector(dirFrom(a), 2);
@@ -730,7 +817,10 @@ function frame() {
   }
   camInit = true;
 
-  if (opts.bloom) composer.render(); else renderer.render(scene, camera);
+  if (person) {
+    ex.st.bloom = opts.bloom; ex.update(dt, person, camera); camera.updateMatrixWorld(); trails.frame(0, renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)), renderer.domElement.width, renderer.domElement.height);
+    ex.render(camera); ex.overlay(camera, exhibitionData(now), info.error ? [info.error] : [], !document.body.classList.contains('hide-ui'));
+  } else if (opts.bloom) composer.render(); else renderer.render(scene, camera);
 }
 
 setInterval(() => {
@@ -756,7 +846,10 @@ function onPhase(p) {
   document.body.dataset.phase = p;
   uniforms.uDim.value = p === 'review' ? 0.35 : 1;
   const camBtn = (v) => $('cam').querySelector(`[data-v="${v}"]`);
-  if (p === 'review') { camBeforeReview = opts.camMode; camBtn('orbit').click(); }
+  if (p === 'explore') { ex.endVisit(); ex.st.phase = 'waiting'; ex.own = null; if (ex.st.ready) { const q = ex.data.stand; ex.own = { p: q, goal: q, out: null, at: 0, idle: true }; } exInput = performance.now(); if (ex.st.on) { ex.wake(); if (!systemOn(performance.now())) toast('사물을 누르고 있거나 끌어 보세요 · 손이 다가가 먼지를 걷습니다', 5000); } }
+  if (p === 'review') ex.endVisit();   // 전시 turns around the room by itself
+  if (ex.st.on) { /* its own camera */ }
+  else if (p === 'review') { camBeforeReview = opts.camMode; camBtn('orbit').click(); }
   else if (camBeforeReview) { camBtn(camBeforeReview).click(); camBeforeReview = null; }
   if (p === 'explore') $('panel').classList.add('hidden');
 }
@@ -768,7 +861,7 @@ function onPhase(p) {
 new ResizeObserver(resize).observe(stage);
 resize();
 renderer.setAnimationLoop(frame);
-window.__immersive = { camera, gyro, look, info, touch, get systemOn() { return systemOn(performance.now()); }, onLine, setHand, uniforms, butterfly, wings, walker, me, get shapes() { return shapes; }, startWave, trails, applyTone, tone };   // for automated checks
+window.__immersive = { camera, gyro, look, info, touch, get systemOn() { return systemOn(performance.now()); }, onLine, setHand, uniforms, butterfly, wings, walker, me, ex, loadExhibition, get shapes() { return shapes; }, startWave, trails, applyTone, tone };   // for automated checks
 loadIndex();
 trails.boot();
 if ((window.PHONETWIN_RELAY || {}).auto !== false) connect();

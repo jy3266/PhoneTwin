@@ -60,9 +60,16 @@
 
     <div class="label">보는 방식</div>
     <div class="seg" id="look">
+      <button data-v="3" title="언리얼 전시 모드와 같은 모습: 먼지에 덮인 방, 손이 닿으면 색과 빛이 천천히 퍼짐">전시</button>
       <button data-v="0" title="가까운 곳만 또렷하고 먼 곳은 먼지처럼 흩어짐">기억</button>
-      <button data-v="1" class="on" title="관객이 콜리전(사물)에 닿으면 그 자리에서 빛의 파동이 퍼져 나감">물결</button>
+      <button data-v="1" title="관객이 콜리전(사물)에 닿으면 그 자리에서 빛의 파동이 퍼져 나감">물결</button>
       <button data-v="2" title="전체가 희미한 별빛, 지나간 자리가 오래 남음">별빛</button>
+    </div>
+
+    <div class="exh-only">
+    <label class="check"><input id="exSound" type="checkbox" checked> 소리 (다가가면 · 닿으면)</label>
+    <label class="check"><input id="exInfo" type="checkbox" checked> 왼쪽 아래 정보</label>
+    <label class="check"><input id="exPreview" type="checkbox"> 먼지를 모두 걷은 모습</label>
     </div>
 
     <div class="label">색</div>
@@ -73,22 +80,26 @@
 
     <div class="label">카메라</div>
     <div class="seg" id="cam">
-      <button data-v="follow" class="on">따라가기</button>
+      <button data-v="auto" class="exh-only on">전시</button>
+      <button data-v="follow">따라가기</button>
       <button data-v="first">1인칭</button>
       <button data-v="orbit">자유</button>
     </div>
 
+    <div class="look-only">
     <label class="slider">드러나는 반경 <input id="radius" type="range" min="0.4" max="4" step="0.1" value="1.6"><output></output></label>
     <label class="slider">흩어짐 <input id="scatter" type="range" min="0" max="1.5" step="0.05" value="0.6"><output></output></label>
     <label class="slider">흔적 유지(초) <input id="memory" type="range" min="0" max="30" step="1" value="8"><output></output></label>
     <label class="slider">점 크기 <input id="size" type="range" min="0.5" max="4" step="0.1" value="1.4"><output></output></label>
+    </div>
     <label class="check"><input id="bloom" type="checkbox" checked> 빛 번짐(블룸)</label>
-    <label class="check"><input id="showMe" type="checkbox" checked> 관객을 빛 나비로 표시</label>
+    <label class="check look-only"><input id="showMe" type="checkbox" checked> 관객을 빛 나비로 표시</label>
     <div class="trail-ui">
     <div class="label">체험자 흔적 <small>(체험이 끝나면 보입니다)</small></div>
     <label class="check"><input id="showTrails" type="checkbox" checked> 빛의 흔적 보기</label>
     <p class="legend"><span class="tone-mono"><span class="c-site">● 흰 빛 = 현장</span> <span class="c-web">┅ 회색 점선 = 웹</span></span><span class="tone-color"><span class="c-site">● 푸른 빛 = 현장</span> <span class="c-web">● 보라 빛 = 웹</span></span><br><span id="trailCount">불러오는 중…</span></p>
     </div>
+    <p class="hint exh-only"><b>전시</b>는 언리얼 전시 모드와 같은 모습입니다. <b>사물을 누르면</b> 손이 다가가 먼지가 걷히고, 닿은 자리에서 빛이 천천히 퍼집니다. 누른 채 끌면 그 자리를 닦습니다. 오래 머물면 그 사물만 빛납니다. 빈 곳을 끌면 방이 돌고, 휠·두 손가락은 거리. <b>P</b> 전시 켬/끔, <b>R</b> 지난 체험, <b>U</b> 정보.</p>
     <p class="hint">관객 위치는 릴레이(언리얼이 보낸 위치 → 없으면 휴대폰 → UWB 태그)를 따릅니다. <b>시스템이 연결돼 있으면 실제 사람의 움직임만 따르고</b> 키보드·클릭 걷기는 꺼집니다(걷기 테스트 전에는 마지막 자리에서 기다림). 연결이 없으면 방 안을 천천히 걷는 시연을 보여 주고, <b>W A S D / 방향키</b>나 바닥 클릭으로 직접 걸어 볼 수 있고, <b>Q</b>는 위로, <b>E</b>는 아래로 갑니다. <b>F</b> 전체 화면, <b>H</b> 이 창 숨기기.</p>
     <p class="hint touch-only"><b>휴대폰</b>: <b>손</b> 버튼을 누르면 휴대폰을 든 손을 돌리고 기울이는 대로 시선이 움직입니다. 한 손가락으로 끌면 둘러보기, 두 손가락 벌리기·오므리기는 거리, 길게 누르면 보는 쪽으로 걷기(연결 없을 때), 두 번 탭하면 정면으로 되돌리기.</p>
   </aside>

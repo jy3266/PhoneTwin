@@ -108,3 +108,12 @@ body.color .exp-chip[data-state="web"] .dot { background: #b36dff; border: 0; bo
 
 /* during an experience only the space is shown: the trails section waits until it is over */
 body[data-phase="explore"] .trail-ui { display: none; }
+
+
+/* 전시: the picture and its writing as in Unreal (web/exhibition.js) */
+.exh-overlay { position: absolute; inset: 0; pointer-events: none; }
+.exh-only { display: none; }
+.exh .exh-only { display: block; }
+.exh .look-only { display: none; }
+.exh .status { display: none; }
+.exh.exh-loading .status { display: block; }

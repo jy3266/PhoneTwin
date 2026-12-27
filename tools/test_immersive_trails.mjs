@@ -28,7 +28,7 @@ const web = http.createServer((req, res) => {
 await sleep(800);
 
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1280,800'] });
+  args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--window-size=1280,800'] });
 const errors = [];
 async function openPage(ctx, mobile) {
   const page = await ctx.newPage();
@@ -36,7 +36,7 @@ async function openPage(ctx, mobile) {
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_CONNECTION_REFUSED|404|401|409/.test(m.text())) errors.push(m.text()); });
   if (mobile) await page.emulate({ viewport: { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }, userAgent: 'Mozilla/5.0 (iPhone) Mobile' });
   else await page.setViewport({ width: 1280, height: 800 });
-  await page.goto(`http://127.0.0.1:${WEB}/immersive.html?relay=ws://127.0.0.1:${RELAY}&room=${ROOM}#${SCAN}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`http://127.0.0.1:${WEB}/immersive.html?look=1&relay=ws://127.0.0.1:${RELAY}&room=${ROOM}#${SCAN}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__immersive && window.__immersive.info.points > 0, { timeout: 60000 });
   return page;
 }
@@ -173,7 +173,7 @@ try {
   const D = await (await browser.createBrowserContext()).newPage();
   D.on('pageerror', (e) => errors.push(String(e)));
   await D.setViewport({ width: 1280, height: 800 });
-  await D.goto(`http://127.0.0.1:${WEB}/immersive.html?relay=ws://127.0.0.1:18299&room=x#${SCAN}`);
+  await D.goto(`http://127.0.0.1:${WEB}/immersive.html?look=1&relay=ws://127.0.0.1:18299&room=x#${SCAN}`);
   await D.waitForFunction(() => document.getElementById('gate').dataset.mode === 'offline', { timeout: 15000 });
   await D.click('#gateOffline'); await sleep(300);
   check('no trail server: "기록 없이 둘러보기" opens the view', (await st(D)).gate === false);

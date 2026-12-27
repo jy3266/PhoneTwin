@@ -254,7 +254,7 @@ TD 없이 경유 경로를 시험: `py tools/td_standin.py` (td_core.py를 그�
 - `parent`(선택): "부위 떼기"로 떼어 낸 부위가 원래 사물의 id를 기억합니다(표시용, 동작은 독립된 모양과 같음).
 - `haptic`(선택): 진동 느낌 `steady`(일정, 기본) · `pulse`(맥박) · `heartbeat`(두근두근) · `rumble`(웅웅) · `tick`(톡톡) · `wave`(물결). `hapticRange`: 진동이 시작되는 손 거리(m, 기본 = 언리얼 `ObjectReactRange` 1.2 m). `hapticGain`: 세기 배율(기본 1).
 - 진동(2026-11-14 개정 — 손에 닿을 때만): 손(휴대폰·태그)에서 모양 표면까지의 3D 거리 d가 진동 시작 거리(`hapticRange`, 기본 = 언리얼 `ObjectReactRange` 8 cm) 안에 들어오는 순간 `I = 0.55 + 0.45·t`, `t = (range − d)/(range − contact)`로 바로 또렷하게 시작해 contact 4 cm에서 1. 멀리서부터 서서히 오는 진동은 없음. 벽 같은 스캔 표면도 같은 식(`ReactRange` 8 cm). 가장 센 것이 이기고 그 모양의 진동 느낌(`haptic`)을 곱함 — 닿았을 때 무엇인지 구분하는 데 씀. 언리얼 `PhoneTwinCore.h`, 앱 `Collisions.java`, 편집기 `collision_core.js`가 같은 식입니다.
-- 소리(2026-11-14 개정): 언리얼 `bSoundsFromHand`(기본 켬)와 앱은 거리 d를 **손에서 모양 표면까지의 3D 거리**로 잽니다. 기본 `fullDistance` 0.06 m, `maxDistance` 0.35 m — 손이 닿기 직전부터 서서히 커짐. "닿을 때" 소리와 금빛 물결은 손이 contact(4 cm) 안에 들어올 때 울리고 9 cm 밖으로 떨어지면 다시 준비. 예전 콜리전 파일(0.5/4 m, 바닥 거리 기준)은 `tools/migrate_hand_sounds.mjs`로 옮겼고 이전 판은 `collisions/history/`. 웹 몰입 보기의 물결은 손이 없어 예전처럼 바닥 거리 35 cm.
+- 소리(2026-11-14 개정): 언리얼 `bSoundsFromHand`(기본 켬)와 앱은 거리 d를 **손에서 모양 표면까지의 3D 거리**로 잽니다. 기본 `fullDistance` 0.06 m, `maxDistance` 0.35 m — 손이 닿기 직전부터 서서히 커짐. "닿을 때" 소리와 금빛 물결은 손이 contact(4 cm) 안에 들어올 때 울리고 9 cm 밖으로 떨어지면 다시 준비. 예전 콜리전 파일(0.5/4 m, 바닥 거리 기준)은 `tools/migrate_hand_sounds.mjs`로 옮겼고 이전 판은 `collisions/history/`. 웹 몰입 보기의 "전시"는 언리얼과 같은 손 거리(빛은 12 cm, 종은 4 cm), 예전 보기(기억·물결·별빛)는 바닥 거리 35 cm.
 - 거리: 언리얼·앱은 손에서 모양 표면까지 3차원으로 잰 값 `d`(m)로 진동과 소리를 정합니다(2026-11-14부터, 아래). 웹 뷰어의 거리 표시와 몰입 보기 물결은 바닥 평면 거리.
 - 음량: `G = 1 (d ≤ fullDistance)`, 그 밖에는 `clamp((maxDistance − d) / (maxDistance − fullDistance), 0, 1)`, 최종 `G² × volume`. 웹 `distanceGain()`과 언리얼 `UpdateSounds()`가 같은 식이며, 언리얼은 관객이 등진 소리에 0.3배까지 줄이는 값을 더 곱합니다.
 
@@ -265,3 +265,9 @@ TD 없이 경유 경로를 시험: `py tools/td_standin.py` (td_core.py를 그�
 ## 6. 스캔 원본 보관
 
 `tools/archive_scans.mjs`가 git 기록의 모든 버전과 로컬에만 있는 파일을 `PhoneTwin/ScanArchive`와 `D:/PhoneTwin_ScanArchive`에 보관합니다. 파일은 추가만 하고 읽기 전용이며 `manifest.json`에 SHA-256을 기록합니다. 편집기를 켤 때, 언리얼이 새 스캔을 받았을 때 자동 실행되며 `--verify`로 검사합니다. 웹은 `web_scans/`의 복제본만 읽습니다(`tools/make_web_copies.mjs`, GitHub Actions `Web scan copies`).
+
+## 7. 전시 모습 파일 `web_scans/<id>.exh` (2026-12-27)
+
+웹 몰입 보기의 "전시"가 읽는, 언리얼이 계산해 둔 점(이름에 맞춘 형태·메운 구멍·면 음영·모서리). `node tools/bake_exhibition.mjs`가 언리얼(`-PhoneTwinWebBake=<폴더>`)로 모든 스캔을 만들어 넣습니다. **콜리전이나 이름을 편집한 뒤에는 다시 실행**해야 웹에도 새 형태가 나옵니다(언리얼 에디터는 닫고). 파일이 없는 스캔은 원본 점 그대로 보여 줍니다.
+
+gzip 안의 내용: `"PTX2"`, uint32 LE JSON 길이, JSON(`scan, points, room, min, max, boundsMin/Max, floor, origin, cos, sin, objects[{id, name, guess, kind, shell, points, min, max}]`), 이어서 점마다 1바이트씩 모은 10개 면(각 `points` 바이트): x·y·z 하위/상위 바이트(앞 점과의 차이, zigzag, 14비트를 min~max에 나눔), r·g·b(앞 점과의 차이), 종류(0 모름, 1~23 음영, 24~31 모서리). 순서는 방(`room`개) → 사물 순서대로. 좌표는 언리얼 액터 좌표 cm(Z 위, A 원점, A→B = +X): `raw = (x, z, y)·100`, `D = raw − origin`, `L = (cos·Dx + sin·Dy, −sin·Dx + cos·Dy, Dz)`.
